@@ -1,5 +1,8 @@
 #include "DeckGame.h"
 #include "DeckRules.h"
+#include "DeckGameInstance.h"
+#include "SocketSubsystem.h"
+#include "IPAddress.h"
 #include "Engine/Canvas.h"
 #include "CanvasItem.h"
 #include "Engine/Engine.h"
@@ -116,15 +119,16 @@ void ADeckHUD::DrawFrontEnd(ADeckCharacter* P,ADeckState* S){
     const auto Txt=[&](float X,float Y,const FString& Text,float Px=16,FLinearColor C=White,Font Face=Mono,float Align=0){
         // Slate sizes use point units; the original Godot sizes are pixels.
         const FString Path=FPaths::ConvertRelativePathToFull(FPaths::ProjectContentDir()/TEXT("LegacyRaw/fonts")/FontFiles[Face]);
-        FSlateFontInfo Info(Path,FMath::Max(1.f,Px*Scale*.75f));
+        FSlateFontInfo Info(Path,FMath::Max(1.f,Px*Scale*.75f),EFontHinting::Default,FFontOutlineSettings());
         if(!FPaths::FileExists(Path)){DrawText(Text,C,OX+X*Scale,OY+(Y-Px)*Scale,nullptr,Px*Scale/16.f);return;}
-        float Width=0;
+        float Width=0,Baseline=Px*.88f*Scale;
         if(FSlateApplication::IsInitialized()){
-            const FVector2D Extent=FSlateApplication::Get().GetRenderer()->GetFontMeasureService()->Measure(Text,Info);
+            auto Measure=FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+            const FVector2D Extent=Measure->Measure(Text,Info);
             Width=Extent.X;
+            Baseline=FMath::Clamp(float(Measure->GetMaxCharacterHeight(Info,1.f)+Measure->GetBaseline(Info,1.f)),Px*.65f*Scale,Px*1.2f*Scale);
         }
-        // Match the legacy baseline anchors rather than centering button text.
-        FCanvasTextItem Item(FVector2D(OX+X*Scale-Width*Align,OY+(Y-Px*.88f)*Scale),FText::FromString(Text),Info,C);
+        FCanvasTextItem Item(FVector2D(OX+X*Scale-Width*Align,OY+Y*Scale-Baseline),FText::FromString(Text),Info,C);
         Canvas->DrawItem(Item);
     };
     const auto Hover=[&](float X,float Y,float BW,float BH){return MX>=X&&MX<X+BW&&MY>=Y&&MY<Y+BH;};
@@ -156,6 +160,20 @@ void ADeckHUD::DrawFrontEnd(ADeckCharacter* P,ADeckState* S){
         if(EditField==Id&&FMath::Fmod(Clock,1.f)<.5f)Visible+=TEXT("_");
         Txt(102,Y+31,Visible,19,White);
     };
+    if(auto* GI=GetWorld()->GetGameInstance<UDeckGameInstance>();GI&&!GI->ConnectionNotice.IsEmpty()&&Screen==1){
+        if(Page==EPage::Connecting)SetPage(EPage::Join);
+        MenuNotice=GI->ConnectionNotice;GI->ConnectionNotice.Empty();
+    }
+    // Legacy screen.gdshader darkens the left side behind the title, but
+    // leaves the creature and live corridor visible on the right.
+    if(S->FrontEnd){
+        for(int I=0;I<96;++I){
+            const float U=(I+.5f)/96.f;
+            const float V=FMath::Clamp((U-.14f)/.47f,0.f,1.f);
+            FLinearColor Shade(.012f,.021f,.023f,(1.f-V*V*(3.f-2.f*V))*.95f);
+            if(Shade.A>.001f)DrawRect(Shade,W*I/96.f,0,W/96.f+1,H);
+        }
+    }
     if(Page==EPage::Pause||Page==EPage::Settings||Page==EPage::End||Page==EPage::Guide||Page==EPage::Help)DrawRect(Color(TEXT("071114D9")),0,0,W,H);
     for(int I=0;I<23;++I){float A=1.7f+FMath::Pow(FMath::Abs(FMath::Sin(I*.58f)),4.f)*14.f*(.74f+FMath::Sin(Clock*4-I)*.26f);Block(92+I*3,86-A,2,2*A,Orange);}
     Txt(177,91,TEXT("NORTH ATLANTIC   /   STATION 06"),14,Dim);
@@ -192,7 +210,8 @@ void ADeckHUD::DrawFrontEnd(ADeckCharacter* P,ADeckState* S){
         if(Button(538,TEXT("BACK"))){SaveMenu(S);SetPage(EPage::Title);return;}break;}
     case EPage::Connecting:
         Txt(89,230,TEXT("DIALING..."),82,White,Title);Txt(90,308,Address.Left(36),18,Orange);
-        if(Button(500,TEXT("CANCEL"))||FPlatformTime::Seconds()-ConnectStarted>15){P->ReturnTitle();return;}break;
+        if(Button(500,TEXT("CANCEL"))){P->ReturnTitle();return;}
+        if(FPlatformTime::Seconds()-ConnectStarted>15){if(auto* GI=GetWorld()->GetGameInstance<UDeckGameInstance>())GI->ConnectionNotice=TEXT("No reply. Check the IP and UDP port 27606.");P->ReturnTitle();return;}break;
     case EPage::Lobby:{
         Txt(88,204,TEXT("CREW LOBBY"),82,White,Title);
         Txt(90,245,FString::Printf(TEXT("OPERATORS   %d / 4"),S->PlayerArray.Num()),16,Orange);
@@ -200,7 +219,15 @@ void ADeckHUD::DrawFrontEnd(ADeckCharacter* P,ADeckState* S){
         int N=0;for(const auto& PS:S->PlayerArray)if(PS){Txt(90,286+N*35,FString::Printf(TEXT("%02d   %s%s"),N+1,*PS->GetPlayerName(),N==0?TEXT("    / HOST"):TEXT("")),20,Color(CrewColors[N%4]));++N;}
         if(S->HasAuthority()){
             PickDifficulty(292,700,380);PickMonster(349,700,380);
-            Txt(90,456,TEXT("UDP 27606    DIRECT CONNECT"),15,Dim);
+            FString Addresses;
+            if(auto* Socket=ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM)){
+                TArray<TSharedPtr<FInternetAddr>> Adapters;Socket->GetLocalAdapterAddresses(Adapters);
+                for(const auto& Adapter:Adapters)if(Adapter.IsValid()){
+                    const FString IP=Adapter->ToString(false);
+                    if(IP.Contains(TEXT("."))&&!IP.StartsWith(TEXT("127."))&&IP!=TEXT("0.0.0.0")){if(!Addresses.IsEmpty())Addresses+=TEXT("   ");Addresses+=IP;}
+                }
+            }
+            Txt(90,456,FString(TEXT("UDP 27606    "))+(Addresses.IsEmpty()?TEXT("DIRECT CONNECT"):Addresses.Left(55)),15,Dim);
             if(Button(504,TEXT("START SHIFT"),true)){SaveMenu(S);NewShift();return;}
         }else{
             Txt(90,417,FString::Printf(TEXT("MONSTER   /   %s    DIFFICULTY   /   %s"),S->Weaver?TEXT("WEAVER"):TEXT("LISTENER"),Levels[FMath::Clamp(S->Difficulty,0,3)]),19,Orange);
@@ -261,6 +288,6 @@ void ADeckHUD::DrawFrontEnd(ADeckCharacter* P,ADeckState* S){
         if(S->HasAuthority()&&Button(397,TEXT("NEW SHIFT"),true)){NewShift();return;}
         if(Button(456,TEXT("MAIN MENU"))){P->ReturnTitle();return;}break;
     }
-    if(!MenuNotice.IsEmpty())Txt(90,632,MenuNotice,16,Orange);
+    if(!MenuNotice.IsEmpty())Txt(90,632,MenuNotice.Left(100),16,Orange);
     else Txt(90,658,TEXT("D A   /   1 . 4                        F11   FULLSCREEN"),12,Dim);
 }

@@ -99,8 +99,11 @@ $ModelNewest = Get-Newest -Paths @($Models)
 $ImportItem  = Get-Item -LiteralPath $Import
 $NeedImport  = $false
 $AssetWhy    = ''
+$MissingFonts = @('DMMono_400Regular.ttf','BarlowCondensed_700Bold.ttf','BebasNeue_400Regular.ttf' | Where-Object { -not (Test-Path (Join-Path $Raw "fonts/$_")) })
 if (-not (Test-Path -LiteralPath $Map)) {
     $NeedImport = $true; $AssetWhy = 'Station06 map missing'
+} elseif ($MissingFonts.Count -gt 0) {
+    $NeedImport = $true; $AssetWhy = 'legacy menu fonts missing'
 } elseif (-not $AssetNewest) {
     $NeedImport = $true; $AssetWhy = 'no imported content found'
 } elseif ($AssetNewest.LastWriteTime -lt $ImportItem.LastWriteTime) {

@@ -21,7 +21,8 @@ rem ---------------------------------------------------------------------------
 setlocal enabledelayedexpansion
 
 set "ENGINE=%DEADAIR_ENGINE%"
-if not defined ENGINE set "ENGINE=C:\Users\desktop-dev\Epic Games\UE_5.8"
+if not defined ENGINE set "ENGINE=%USERPROFILE%\Epic Games\UE_5.8"
+if not exist "%ENGINE%\Engine\Binaries\Win64\UnrealEditor.exe" if not defined DEADAIR_ENGINE set "ENGINE=%ProgramFiles%\Epic Games\UE_5.8"
 
 set "EXE=%ENGINE%\Engine\Binaries\Win64\UnrealEditor.exe"
 set "PROJ=%~dp0..\DeadAir.uproject"
@@ -32,6 +33,7 @@ set "SETUP=%~dp0..\Scripts\Setup.ps1"
 set "MONSTER=Listener"
 set "DIFFICULTY=1"
 set "MODE=host"
+if "%~1"=="" set "MODE=menu"
 set "JOIN="
 set "EDITOR="
 set "WAIT="
@@ -39,6 +41,7 @@ set "CHECK="
 
 :parse
 if "%~1"=="" goto parsed
+if /i "%~1"=="/menu" ( set "MODE=menu" & shift & goto parse )
 if /i "%~1"=="/join"   ( set "MODE=join" & set "JOIN=%~2" & shift & shift & goto parse )
 if /i "%~1"=="/editor" ( set "EDITOR=1"  & shift & goto parse )
 if /i "%~1"=="/wait"   ( set "WAIT=1"    & shift & goto parse )
@@ -85,6 +88,7 @@ if not errorlevel 1 echo note   : an UnrealEditor.exe is already running; hostin
 
 set "URL=/Game/Maps/Station06?listen?Monster=%MONSTER%?Difficulty=%DIFFICULTY%"
 if /i "%MODE%"=="join" if defined JOIN set "URL=%JOIN%"
+if /i "%MODE%"=="menu" set "URL=/Game/Maps/Station06?Title=1"
 
 if defined EDITOR (
     if defined WAIT (

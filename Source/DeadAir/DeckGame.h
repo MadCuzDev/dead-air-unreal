@@ -59,6 +59,10 @@ public:
     float Sensitivity=1;
     bool ReducedFX=false;
     bool SettingsOpen=false;
+    int32 Upscaler=0;
+    FString UpscalerLabel;
+    void CycleUpscaler();
+    void ApplyUpscaler();
     UPROPERTY() TObjectPtr<UAudioComponent> Drone;
     UPROPERTY() TObjectPtr<UAudioComponent> RadioNoise;
     float StepClock=0, PulseClock=0, WhisperClock=14;
@@ -101,6 +105,7 @@ public:
     UPROPERTY(Replicated) float Rush=0;
     UPROPERTY(Replicated) float Time=0;
     UPROPERTY(Replicated) bool Awake=false;
+    UPROPERTY(Replicated) int32 FrontEnd=0; // 0 shift, 1 title, 2 lobby
     UPROPERTY(Replicated) bool Pinned=false;
     UPROPERTY(Replicated) bool Weaver=false;
     UPROPERTY(Replicated) int32 Difficulty=1;
@@ -158,6 +163,7 @@ public:
     virtual void RestartPlayer(AController* NewPlayer) override;
     virtual FString InitNewPlayer(APlayerController* NewPlayerController,const FUniqueNetIdRepl& UniqueId,const FString& Options,const FString& Portal) override;
 private:
+    int32 SelectedFrontEnd=0;
     bool SelectedWeaver=false;
     int32 SelectedDifficulty=1;
 };
@@ -167,4 +173,9 @@ class ADeckHUD : public AHUD {
     GENERATED_BODY()
 public:
     virtual void DrawHUD() override;
+private:
+    FString Address=TEXT("127.0.0.1:27606");
+    int32 LastScreen=-1;
+    bool EditingAddress=false;
+    void DrawFrontEnd(ADeckCharacter* P,ADeckState* S);
 };

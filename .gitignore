@@ -8,3 +8,7 @@
 /Content/LegacyRaw/
 /Content/DeadAirImported/
 /Content/Maps/
+
+# Local licensed vendor plugin binaries
+/Plugins/DLSS/
+/Plugins/Streamline*/

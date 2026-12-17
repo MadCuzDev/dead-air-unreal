@@ -21,12 +21,13 @@ foreach ($Entry in $Manifest.original) {
     if ((Get-FileHash -LiteralPath $Dest -Algorithm SHA256).Hash -ne $Hash) { throw "Model copy mismatch: $Dest" }
 }
 Copy-Item -LiteralPath (Join-Path $Legacy 'CREDITS.txt') -Destination $Raw -Force
-$Inputs = @((Join-Path $PSScriptRoot 'ExportWeaver.gd'),(Join-Path $Legacy 'weaver.gd'),(Join-Path $Legacy 'weaver_leg.gd'))
+$Inputs = @((Join-Path $PSScriptRoot 'ExportWeaver.gd'),(Join-Path $PSScriptRoot 'ExportDeck.gd'),(Join-Path $PSScriptRoot 'PrepareModels.ps1'),(Join-Path $Legacy 'weaver.gd'),(Join-Path $Legacy 'weaver_leg.gd'),(Join-Path $Legacy 'world.gd'),(Join-Path $Legacy 'sim.gd'))
 $Fingerprint = (($Inputs | ForEach-Object { (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash }) -join ':')
 $Stamp = Join-Path $Models 'weaver-source.sha256'
-$Missing = @($Manifest.generated | Where-Object { !(Test-Path -LiteralPath (Join-Path $Models $_)) })
+$Generated = @($Manifest.generated) + @($Manifest.generated_layout)
+$Missing = @($Generated | Where-Object { !(Test-Path -LiteralPath (Join-Path $Models $_)) })
 if ($Missing.Count -eq 0 -and (Test-Path -LiteralPath $Stamp) -and (Get-Content -LiteralPath $Stamp -Raw).Trim() -eq $Fingerprint) {
-    Write-Host 'Models: 27 byte-identical original files + 10 cached Weaver meshes.'
+    Write-Host 'Models: 27 byte-identical originals, cached Weaver meshes and original station layout.'
     return
 }
 if (!$GodotExe) {
@@ -54,22 +55,37 @@ config/name="DeadAir Asset Export"
 [rendering]
 renderer/rendering_method="gl_compatibility"
 '@ | Set-Content -LiteralPath (Join-Path $Temp 'project.godot') -Encoding ASCII
-    foreach ($Name in @('weaver.gd','weaver_leg.gd','weaver_coat.gdshader','weaver_eye.gdshader')) {
-        Copy-Item -LiteralPath (Join-Path $Legacy $Name) -Destination $Temp
-    }
-    Copy-Item -LiteralPath (Join-Path $Legacy 'art/patina.jpg') -Destination (Join-Path $Temp 'art')
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'ExportWeaver.gd') -Destination $Temp
+    # Copy only source dependencies, not the original project or any generated state.
+    Get-ChildItem -LiteralPath $Legacy -File | Where-Object { $_.Extension -in '.gd','.gdshader' } | Copy-Item -Destination $Temp
+    Copy-Item -Path (Join-Path $Legacy 'art/*') -Destination (Join-Path $Temp 'art') -Recurse
+    Copy-Item -LiteralPath (Join-Path $Legacy 'fonts') -Destination $Temp -Recurse
+    foreach ($Name in @('ExportWeaver.gd','ExportDeck.gd')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $Name) -Destination $Temp }
+    # Capture pre-render SurfaceTool arrays without changing any generator
+    # calculations or RNG calls. Never modify the checked-out Godot source.
+    $Staged = Join-Path $Temp 'weaver.gd'
+    $Source = Get-Content -LiteralPath $Staged -Raw
+    if ([regex]::Matches($Source,'st\.commit\(\)').Count -ne 3) { throw 'Unexpected Weaver generator; review the export instrumentation.' }
+    $Source = $Source.Replace('st.commit()','_export_commit()') + @'
+
+var export_arrays={}
+func _export_commit():
+ var arrays=st.commit_to_arrays()
+ var mesh=st.commit()
+ export_arrays[mesh.get_instance_id()]=arrays
+ return mesh
+'@
+    [System.IO.File]::WriteAllText($Staged,$Source,[System.Text.UTF8Encoding]::new($false))
     $Log = Join-Path $Root 'Saved/WeaverExport.log'
     New-Item -ItemType Directory -Force (Split-Path -Parent $Log) | Out-Null
     $Import = Start-Process -FilePath $GodotExe -ArgumentList @('--headless','--editor','--path',('"' + $Temp + '"'),'--import','--log-file',('"' + $Log + '"')) -Wait -PassThru
     if ($Import.ExitCode -ne 0) { throw "Godot import failed; see $Log" }
-    $Export = Start-Process -FilePath $GodotExe -ArgumentList @('--headless','--path',('"' + $Temp + '"'),'--script','res://ExportWeaver.gd','--log-file',('"' + $Log + '"'),'--',('"' + $Out + '"')) -Wait -PassThru
+    $Export = Start-Process -FilePath $GodotExe -ArgumentList @('--headless','--path',('"' + $Temp + '"'),'--script','res://ExportWeaver.gd','--quit-after','600','--log-file',('"' + $Log + '"'),'--',('"' + $Out + '"')) -Wait -PassThru
     if ($Export.ExitCode -ne 0) { throw "Weaver export failed; see $Log" }
-    foreach ($Name in $Manifest.generated) {
+    foreach ($Name in $Generated) {
         $File = Join-Path $Out $Name
         if (!(Test-Path -LiteralPath $File) -or (Get-Item -LiteralPath $File).Length -lt 60) { throw "Missing $Name; see $Log" }
     }
-    foreach ($Name in $Manifest.generated) { Copy-Item -LiteralPath (Join-Path $Out $Name) -Destination $Models -Force }
+    foreach ($Name in $Generated) { Copy-Item -LiteralPath (Join-Path $Out $Name) -Destination $Models -Force }
     Set-Content -LiteralPath $Stamp -Value $Fingerprint -Encoding ASCII
-    Write-Host 'Models: 27 byte-identical original files + 10 meshes exported by the original Weaver generator.'
+    Write-Host 'Models: 27 original files, 10 source-generated Weaver meshes, original quad and station layout.'
 } finally { Remove-Item -LiteralPath $Temp -Recurse -Force }

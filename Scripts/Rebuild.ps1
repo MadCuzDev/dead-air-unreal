@@ -100,8 +100,8 @@ $ImportItem  = Get-Item -LiteralPath $Import
 $NeedImport  = $Force.IsPresent
 $AssetWhy    = if ($Force.IsPresent) { 'refresh forced' } else { '' }
 $Manifest = Get-Content (Join-Path $PSScriptRoot 'ModelManifest.json') -Raw | ConvertFrom-Json
-$MissingModels = @( (@($Manifest.original | ForEach-Object {$_.name}) + @($Manifest.generated)) | Where-Object { !(Test-Path (Join-Path $Raw "models/$_")) })
-$MeshInputs = Get-Newest -Paths @((Join-Path $PSScriptRoot 'ExportWeaver.gd'),(Join-Path $PSScriptRoot 'PrepareModels.ps1'),(Join-Path $PSScriptRoot 'ModelManifest.json'),(Join-Path $Root 'Legacy/game/weaver.gd'),(Join-Path $Root 'Legacy/game/weaver_leg.gd'))
+$MissingModels = @( (@($Manifest.original | ForEach-Object {$_.name}) + @($Manifest.generated) + @($Manifest.generated_layout)) | Where-Object { !(Test-Path (Join-Path $Raw "models/$_")) })
+$MeshInputs = Get-Newest -Paths @((Join-Path $PSScriptRoot 'ExportWeaver.gd'),(Join-Path $PSScriptRoot 'ExportDeck.gd'),(Join-Path $PSScriptRoot 'PrepareModels.ps1'),(Join-Path $PSScriptRoot 'ModelManifest.json'),(Join-Path $Root 'Legacy/game/weaver.gd'),(Join-Path $Root 'Legacy/game/weaver_leg.gd'),(Join-Path $Root 'Legacy/game/world.gd'),(Join-Path $Root 'Legacy/game/sim.gd'))
 $MeshStamp = Get-Newest -Paths @((Join-Path $Raw 'models/weaver-source.sha256'))
 $MissingFonts = @('DMMono_400Regular.ttf','BarlowCondensed_700Bold.ttf','BebasNeue_400Regular.ttf' | Where-Object { -not (Test-Path (Join-Path $Raw "fonts/$_")) })
 if (-not (Test-Path -LiteralPath $Map)) {

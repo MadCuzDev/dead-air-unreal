@@ -25,7 +25,7 @@ Legacy revision: 80e1a8a9c5bfd09eb504b596903838e2dcb300a3. The handover reports 
 
 ## Model audit
 
-All 27 original binary model files are pinned by Git blob ID in Scripts/ModelManifest.json. PrepareModels.ps1 copies them byte-for-byte, including bootl and bootr (previously unused). The original Godot generator emits 10 additional mesh files into LegacyRaw/models. Unreal's runtime uses those meshes with no substitute primitives for the monsters. Geometry is source-derived; material appearance, rendering, world dressing and animation remain subject to comparison.
+All 27 original binary model files are pinned by Git blob ID in Scripts/ModelManifest.json. PrepareModels.ps1 copies them byte-for-byte, including bootl and bootr (previously unused). The original Godot generator emits 10 additional mesh files into LegacyRaw/models. Unreal's runtime uses those meshes with no substitute primitives for the monsters. The same Godot world.build_deck generates the station's prop, primitive and light transforms using its original random seed; Unreal reads that layout and uses the source quad for hull/deck geometry. World-space labels are exported as metadata but still need rendering. Geometry is source-derived; material appearance, rendering, world dressing and animation remain subject to comparison.
 
 ## Acceptance checklist
 

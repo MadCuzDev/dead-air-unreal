@@ -1,5 +1,6 @@
 extends SceneTree
-# Run the unmodified, pinned original generator in a disposable Godot project.
+# Run the pinned original geometry generator in a disposable Godot project.
+# Only the SurfaceTool commit calls are instrumented to capture raw arrays.
 class ExportWorld extends Node3D:
  var footholds=null
  func group(parent,pos=Vector3.ZERO):
@@ -11,8 +12,7 @@ class ExportWorld extends Node3D:
 func _initialize():
  call_deferred("_export")
 
-func write_mesh(out_dir:String,key:String,mesh:Mesh)->bool:
- var a=mesh.get_mesh_arrays() if mesh is PrimitiveMesh else mesh.surface_get_arrays(0)
+func write_arrays(out_dir:String,key:String,a:Array)->bool:
  if a.size()!=Mesh.ARRAY_MAX:
   push_error("Missing surface arrays: "+key)
   return false
@@ -58,15 +58,24 @@ func _export():
  spider.build(world)
  var shell:MeshInstance3D=null
  for node in spider.body.get_children():
-  if node is MeshInstance3D and not node.name.begins_with("Cornea"):
+  if node is MeshInstance3D and not str(node.name).begins_with("Cornea"):
    shell=node
  if shell==null or spider.eyes.size()!=8 or spider.jaws.size()!=2 or spider.legs.size()!=8:
   push_error("Unexpected Weaver structure")
   quit(3);return
- var ok=write_mesh(out_dir,"weaver_body",shell.mesh)
- ok=write_mesh(out_dir,"weaver_eye",spider.eyes[0].mesh) and ok
+ # The staged source captures SurfaceTool arrays before the rendering
+ # server uploads/compresses them. Headless Godot may return dummy arrays.
+ var ok=write_arrays(out_dir,"weaver_body",spider.export_arrays[shell.mesh.get_instance_id()])
+ var eye:PrimitiveMesh=spider.eyes[0].mesh
+ ok=write_arrays(out_dir,"weaver_eye",eye.get_mesh_arrays()) and ok
  for i in 2:
-  ok=write_mesh(out_dir,"weaver_jaw_"+str(i),spider.jaws[i][0].get_child(0).mesh) and ok
+  var mesh:Mesh=spider.jaws[i][0].get_child(0).mesh
+  ok=write_arrays(out_dir,"weaver_jaw_"+str(i),spider.export_arrays[mesh.get_instance_id()]) and ok
  for i in 6:
-  ok=write_mesh(out_dir,"weaver_link_"+str(i),spider.legs[0][2][i].mesh) and ok
+  var mesh:Mesh=spider.legs[0][2][i].mesh
+  ok=write_arrays(out_dir,"weaver_link_"+str(i),spider.export_arrays[mesh.get_instance_id()]) and ok
+ ok=write_arrays(out_dir,"station_quad",QuadMesh.new().get_mesh_arrays()) and ok
+ var station=load("res://ExportDeck.gd").new()
+ world.add_child(station)
+ ok=station.export_layout(out_dir) and ok
  quit(0 if ok else 4)

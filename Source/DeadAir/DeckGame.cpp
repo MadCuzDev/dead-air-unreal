@@ -16,6 +16,10 @@
 #include "Engine/Engine.h"
 #include "GameFramework/GameUserSettings.h"
 #include "EngineUtils.h"
+#include "Dom/JsonObject.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
@@ -121,6 +125,17 @@ UProceduralMeshComponent* Prop(AActor* A,const TCHAR* Name,FVector Location,UMat
     C->CreateMeshSection_LinearColor(0,Vert,Tri,Norm,UV,Color,Tangents,Trace,false);
     if(Material) C->SetMaterial(0,Material);
     return C;
+}
+// Decode Godot's global Transform3D (metres, Y-up) into Unreal's
+// centimetres and Z-up. Model vertices were converted by the same reflection.
+FVector LayoutVector(const FJsonObject& Obj,const TCHAR* Field){
+    const auto& Values=Obj.GetArrayField(Field);
+    if(Values.Num()!=3)return FVector::ZeroVector;
+    return FVector(Values[0]->AsNumber(),Values[2]->AsNumber(),Values[1]->AsNumber());
+}
+FTransform LayoutTransform(const FJsonObject& Obj){
+    const FVector X=LayoutVector(Obj,TEXT("x")),Y=LayoutVector(Obj,TEXT("z")),Z=LayoutVector(Obj,TEXT("y"));
+    return FTransform(FRotationMatrix::MakeFromXZ(X.GetSafeNormal(),Z.GetSafeNormal()).ToQuat(),LayoutVector(Obj,TEXT("position"))*100,FVector(X.Size(),Y.Size(),Z.Size()));
 }
 USceneComponent* ModelGroup(AActor* A,USceneComponent* Parent,FVector P=FVector::ZeroVector){
     auto* G=NewObject<USceneComponent>(A);G->SetupAttachment(Parent);G->SetRelativeLocation(P);G->RegisterComponent();return G;
@@ -368,81 +383,73 @@ void ADeckState::BeginPlay(){
 void ADeckState::BuildDeck(){
     Architecture=NewVisual(GetWorld());
     const bool Visual=GetNetMode()!=NM_DedicatedServer;
-    FRandomStream Random(6381);
-    auto AddLight=[&](FVector P,FLinearColor Color,float Power,float Range){
-        auto* L=Light(Architecture,P,Color,Power,Range);
-        L->SetVolumetricScatteringIntensity(0.f);
-        Lights.Add(L);OriginalLightColors.Add(Color);LightPower.Add(Power);LightPhase.Add(Random.FRandRange(0,8.54));
-        return L;
-    };
+    // Gameplay collision stays grid-based. Visible surfaces and their props
+    // are recreated from the original Godot world transforms, not random UE props.
     for(int Y=0;Y<Deck::N;++Y)for(int X=0;X<Deck::N;++X){
-        FIntPoint Cell(X,Y);if(!Deck::Open(Cell))continue;
-        FVector P=Deck::At(Cell);
-        Piece(Architecture,TEXT("Cube"),P+FVector(0,0,-10),FVector(360,360,20),Floor,true);
-        // The source overhead model includes the visible roof and pipes.
-        auto* RackCollision=Piece(Architecture,TEXT("Cube"),P+FVector(0,0,355),FVector(360,360,40),Wall,true);
-        RackCollision->SetVisibility(false);
-        const bool Across=Deck::Open(Cell+FIntPoint(1,0))&&Deck::Open(Cell-FIntPoint(1,0));
-        const float Turn=Across?-90.f:0.f;
-        const auto Duct=[&](FVector V){return P+FRotator(0,Turn,0).RotateVector(V);};
-        if(Visual){
-            Prop(Architecture,TEXT("overhead"),P,Metal,Turn,true);
-            if(Random.FRand()<.37||Cell==FIntPoint(8,14)||Cell==FIntPoint(3,3))Prop(Architecture,TEXT("loops"),Duct(FVector(-47,-13,12.6)),Metal,Turn,true);
-            if(Random.FRand()<.21)Prop(Architecture,TEXT("litter"),Duct(FVector(55,17,0)),Metal,Turn);
-            if(Random.FRand()<.13||Cell==FIntPoint(8,14))Prop(Architecture,TEXT("flex"),P,Metal,Turn,true);
-        }
-        for(auto D:Deck::Directions)if(!Deck::Open(Cell+D)){
-            const FVector W=P+FVector(D.X*180,D.Y*180,167.55);
-            Piece(Architecture,TEXT("Cube"),W,FVector(D.X?16:360.4,D.Y?16:360.4,335.1),Y<6?WallWarm.Get():Wall.Get(),true);
-            if(!Visual)continue;
-            const FVector In=P+FVector(D.X*180,D.Y*180,0);
-            // Godot wall prop local +Y points into the hallway after axis conversion.
-            float Yaw=FMath::RadiansToDegrees(FMath::Atan2(float(D.X),float(-D.Y)));
-            Prop(Architecture,TEXT("trim"),In,Metal,Yaw,true);
-            bool RelayWall=false;
-            if(D==FIntPoint(0,-1))for(int R=0;R<3;++R)for(int K=0;K<2;++K)if(Cell==Deck::Sites[R][K])RelayWall=true;
-            if(RelayWall||(X==8&&Y==15))continue;
-            int Variant=Random.RandRange(0,10);
-            if(Cell==FIntPoint(8,14))Variant=D==FIntPoint(1,0)?6:2;
-            if(Cell==FIntPoint(8,12))Variant=D==FIntPoint(1,0)?2:8;
-            if(Cell==FIntPoint(3,3))Variant=D==FIntPoint(0,1)?7:2;
-            if(((X==1||X==15)&&D.X&&Y%3==1)||(Y==10&&D==FIntPoint(0,-1)&&X==8)){
-                Prop(Architecture,TEXT("fan_case"),In+FVector(0,0,157.5),Metal,Yaw,true);
-                if(auto* Fan=Prop(Architecture,TEXT("impeller"),In+FVector(-D.X*33,-D.Y*33,157.5),Metal,Yaw))Fans.Add(Fan);
-                AddLight(In+FVector(-D.X*79,-D.Y*79,168),FLinearColor(1,.35,.08),1300,375);
-            }else if(Variant==9||(Y==1&&D==FIntPoint(0,-1)&&X%2)){
-                Prop(Architecture,TEXT("switches"),In,Metal,Yaw,true);AddLight(In+FVector(-D.X*72,-D.Y*72,187),FLinearColor(1,.55,.17),600,310);
-            }else if(Variant==10||(Y==15&&FMath::Abs(X-8)==1&&D==FIntPoint(0,1)))Prop(Architecture,TEXT("oxygen"),In,Metal,Yaw,true);
-            else if(Variant<3)Prop(Architecture,TEXT("valves"),In,Metal,Yaw,true);
-            else if(Variant==3)Prop(Architecture,TEXT("louvre"),In,Metal,Yaw,true);
-            else if(Variant<6)Prop(Architecture,TEXT("locker"),In,Metal,Yaw,true);
-            if(Variant==6||Variant==8||(Cell==FIntPoint(3,3)&&D==FIntPoint(0,1))){
-                Prop(Architecture,TEXT("sconce"),In+FRotator(0,Yaw,0).RotateVector(FVector(126,3,228)),Metal,Yaw,true);
-                AddLight(In+FRotator(0,Yaw,0).RotateVector(FVector(126,46,228)),FLinearColor(1,.13,.04),1600,375);
-            }
-        }
-        if(!Visual)continue;
-        const bool Hero=Y==3||(X==8&&Y>=10);
-        const bool Fixture=(!Hero&&(X+2*Y)%4==0)||(Y==3&&(X==2||X==5||X==10||X==14))||(X==8&&(Y==14||Y==11));
-        if(Fixture){
-            const bool Red=Cell==FIntPoint(2,3)||Cell==FIntPoint(10,3)||Cell==FIntPoint(8,11)||(!Hero&&Random.FRand()<.24);
-            Prop(Architecture,TEXT("troffer"),P+FVector(0,0,296.3),Metal,Turn,true);
-            for(float A:{-12.f,12.f})Piece(Architecture,TEXT("Cube"),P+FRotator(0,Turn,0).RotateVector(FVector(A,0,293)),FVector(7.8,159,6.1),Red?Amber.Get():Green.Get(),false,FRotator(0,Turn,0));
-            AddLight(P+FVector(0,0,270),Red?FLinearColor(1,.13,.035):FLinearColor(.24,.68,.9),Cell==FIntPoint(5,3)?4800:2700,628);
-        }
-        if((Y==3&&X%3==0)||(X==8&&(Y==12||Y==14))||(!Hero&&Random.FRand()<.13)){
-            float BulkTurn=Y==3||(Across&&X!=8)?-90.f:0.f;
-            Prop(Architecture,TEXT("bulkhead"),P+FRotator(0,BulkTurn,0).RotateVector(FVector(0,-64,0)),Metal,BulkTurn,true);
-        }
-        if(Cell==FIntPoint(5,3)||Cell==FIntPoint(8,11))AddLight(P+FVector(-100,0,126),Y==3?FLinearColor(.04,.65,1):FLinearColor(1,.08,.01),3500,500);
+        const FIntPoint Cell(X,Y);if(!Deck::Open(Cell))continue;
+        const FVector P=Deck::At(Cell);
+        auto HideCollision=[&](FVector At,FVector Size){auto* Comp=Piece(Architecture,TEXT("Cube"),At,Size,nullptr,true);Comp->SetVisibility(false);};
+        HideCollision(P+FVector(0,0,-10),FVector(360,360,20));
+        HideCollision(P+FVector(0,0,355),FVector(360,360,40));
+        for(auto D:Deck::Directions)if(!Deck::Open(Cell+D))HideCollision(P+FVector(D.X*188,D.Y*188,167.55),FVector(D.X?16:360,D.Y?16:360,335.1));
     }
-    if(Visual){
-        Prop(Architecture,TEXT("lift"),Deck::Start()+FVector(0,169,0),Metal,180,true);
-        AddLight(Deck::Start()+FVector(0,0,230),FLinearColor(1,.38,.08),2500,500);
-        auto* Fog=GetWorld()->SpawnActor<AExponentialHeightFog>();
-        auto* FC=Fog->GetComponent();FC->SetFogDensity(.035);FC->SetFogHeightFalloff(.1);FC->SetVolumetricFog(true);
+    if(!Visual)return;
+    FString Source;
+    TSharedPtr<FJsonObject> Layout;
+    const FString File=FPaths::ProjectContentDir()/TEXT("LegacyRaw/models/station_layout.json");
+    if(!FFileHelper::LoadFileToString(Source,*File)||!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Source),Layout)||!Layout.IsValid()){
+        UE_LOG(LogTemp,Error,TEXT("DeadAir: missing original station layout; rerun Scripts/Setup.ps1"));
+        return;
     }
+    int32 LoadedProps=0;
+    for(const auto& Value:Layout->GetArrayField(TEXT("props"))){
+        const auto Obj=Value->AsObject();if(!Obj.IsValid())continue;
+        const FString Name=Obj->GetStringField(TEXT("name"));
+        const FTransform T=LayoutTransform(*Obj);
+        if(auto* Comp=Prop(Architecture,*Name,T.GetLocation(),Metal,0,Obj->GetBoolField(TEXT("trace")))){
+            Comp->SetRelativeTransform(T);++LoadedProps;
+            if(Name==TEXT("impeller"))Fans.Add(Comp);
+        }
+    }
+    auto* Solid=Mat(TEXT("M_LegacySolid"));
+    auto* Emissive=Mat(TEXT("M_LegacyEmission"));
+    for(const auto& Value:Layout->GetArrayField(TEXT("shapes"))){
+        const auto Obj=Value->AsObject();if(!Obj.IsValid())continue;
+        const FTransform T=LayoutTransform(*Obj);
+        const FString Kind=Obj->GetStringField(TEXT("kind")),Key=Obj->GetStringField(TEXT("key"));
+        const int32 ShapeId=Obj->GetIntegerField(TEXT("shape"));
+        UMaterialInterface* Material=nullptr;
+        if(Kind==TEXT("panel"))Material=Key==TEXT("plate")?Floor.Get():Key==TEXT("hull2")?WallWarm.Get():Wall.Get();
+        else{
+            FString Hex=Key;Hex.RemoveFromStart(TEXT("!"));
+            const FLinearColor Color(FColor::FromHex(Hex));
+            UMaterialInterface* Base=Kind==TEXT("emission")?Emissive:Solid;
+            if(Base){
+                auto* MID=UMaterialInstanceDynamic::Create(Base,this);MID->SetVectorParameterValue(TEXT("Tint"),Color);
+                MID->SetScalarParameterValue(TEXT("Energy"),Obj->GetNumberField(TEXT("energy")));Material=MID;
+            }else Material=Metal.Get();
+        }
+        if(ShapeId==3){
+            if(auto* Comp=Prop(Architecture,TEXT("station_quad"),T.GetLocation(),Material,0,true))Comp->SetRelativeTransform(T);
+        }else if(ShapeId==0){
+            Piece(Architecture,TEXT("Cube"),T.GetLocation(),T.GetScale3D()*100,Material,false,T.Rotator());
+        }
+    }
+    FRandomStream Random(10822);
+    for(const auto& Value:Layout->GetArrayField(TEXT("lights"))){
+        const auto Obj=Value->AsObject();if(!Obj.IsValid())continue;
+        const auto& RGB=Obj->GetArrayField(TEXT("color"));if(RGB.Num()!=3)continue;
+        FLinearColor Color(FColor(FMath::Clamp(FMath::RoundToInt(RGB[0]->AsNumber()*255),0,255),FMath::Clamp(FMath::RoundToInt(RGB[1]->AsNumber()*255),0,255),FMath::Clamp(FMath::RoundToInt(RGB[2]->AsNumber()*255),0,255)));
+        const float Power=Obj->GetNumberField(TEXT("energy"))*800.f,Range=Obj->GetNumberField(TEXT("range"))*100.f;
+        auto* L=Light(Architecture,LayoutTransform(*Obj).GetLocation(),Color,Power,Range);
+        L->SetVolumetricScatteringIntensity(0.f);
+        Lights.Add(L);OriginalLightColors.Add(Color);LightPower.Add(Power);LightPhase.Add(Random.FRandRange(0.f,8.54f));
+    }
+    UE_LOG(LogTemp,Display,TEXT("DeadAir: original station layout loaded %d/%d props, %d lights"),LoadedProps,Layout->GetArrayField(TEXT("props")).Num(),Lights.Num());
+    auto* Fog=GetWorld()->SpawnActor<AExponentialHeightFog>();
+    auto* FC=Fog->GetComponent();FC->SetFogDensity(.035f);FC->SetFogHeightFalloff(.1f);FC->SetVolumetricFog(true);
 }
+
 void ADeckState::BuildMonster(){
     if(Monster)Monster->Destroy();
     Monster=NewVisual(GetWorld());VisualWeaver=Weaver;Legs.Reset();ListenerLimbs.Reset();WeaverJaws.Reset();WeaverBody=nullptr;ListenerRig=nullptr;RigReady=false;

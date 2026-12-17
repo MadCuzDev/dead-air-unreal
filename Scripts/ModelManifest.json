@@ -147,6 +147,8 @@
     "weaver_link_2.meshdata",
     "weaver_link_3.meshdata",
     "weaver_link_4.meshdata",
-    "weaver_link_5.meshdata"
-  ]
+    "weaver_link_5.meshdata",
+    "station_quad.meshdata"
+  ],
+  "generated_layout": "station_layout.json"
 }

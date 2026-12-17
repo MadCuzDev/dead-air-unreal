@@ -144,7 +144,7 @@ def verify_models():
     raw=os.path.join(ROOT,"Content","LegacyRaw","models")
     for entry in manifest["original"]:
         with open(os.path.join(raw,entry["name"]),"rb") as f: data=f.read()
-        sha=hashlib.sha1(("blob %d\\0"%len(data)).encode("ascii")+data).hexdigest()
+        sha=hashlib.sha1(("blob %d"%len(data)).encode("ascii")+bytes([0])+data).hexdigest()
         if len(data)!=entry["bytes"] or sha!=entry["git_blob"]:
             raise RuntimeError("Model differs from the pinned original: "+entry["name"])
     for name in [e["name"] for e in manifest["original"]]+manifest["generated"]:
@@ -155,7 +155,14 @@ def verify_models():
             raise RuntimeError("Malformed mesh: "+name)
         if max(x[0] for x in struct.iter_unpack("<I",data[8+48*v:]))>=v:
             raise RuntimeError("Invalid triangle index: "+name)
-    unreal.log("Dead Air: 27 exact source meshes and 10 generated Weaver meshes validated.")
+    with open(os.path.join(raw,manifest["generated_layout"]),encoding="utf-8") as f:
+        layout=json.load(f)
+    if not layout["props"] or not layout["shapes"] or not layout["lights"]:
+        raise RuntimeError("Original station export is empty")
+    allowed={entry["name"].removesuffix(".meshdata") for entry in manifest["original"]}
+    if any(item["name"] not in allowed for item in layout["props"]):
+        raise RuntimeError("Unknown source model in station layout")
+    unreal.log("Dead Air: 27 exact source meshes, 11 generated meshes and original station layout validated.")
 
 def original_patina():
     # Legacy UV encodes roughness/emission and metalness, not texture coords.
@@ -189,6 +196,26 @@ def original_patina():
             MEL.connect_material_property(glow,"",unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     MEL.recompile_material(mat);LIB.save_loaded_asset(mat)
     return mat
+
+def original_solid_materials():
+    for name,emission in (("M_LegacySolid",False),("M_LegacyEmission",True)):
+        path=DEST+"/Materials/"+name
+        if LIB.does_asset_exist(path): continue
+        mat=TOOLS.create_asset(name,DEST+"/Materials",unreal.Material,unreal.MaterialFactoryNew())
+        tint=MEL.create_material_expression(mat,unreal.MaterialExpressionVectorParameter,-400,0)
+        tint.set_editor_property("parameter_name","Tint")
+        tint.set_editor_property("default_value",unreal.LinearColor(.1,.1,.1,1))
+        if emission:
+            energy=MEL.create_material_expression(mat,unreal.MaterialExpressionScalarParameter,-400,150)
+            energy.set_editor_property("parameter_name","Energy");energy.set_editor_property("default_value",1.)
+            mult=MEL.create_material_expression(mat,unreal.MaterialExpressionMultiply,-150,50)
+            MEL.connect_material_expressions(tint,"RGB",mult,"A")
+            MEL.connect_material_expressions(energy,"",mult,"B")
+            MEL.connect_material_property(mult,"",unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+        else:
+            MEL.connect_material_property(tint,"RGB",unreal.MaterialProperty.MP_BASE_COLOR)
+        scalar(mat,.67,unreal.MaterialProperty.MP_ROUGHNESS,-150,300)
+        MEL.recompile_material(mat);LIB.save_loaded_asset(mat)
 
 def original_weaver_materials():
     name="M_WeaverOriginalCoat"
@@ -235,6 +262,7 @@ def main():
     patina_material()
     original_patina()
     original_weaver_materials()
+    original_solid_materials()
     material("M_DeckWet", (.13,.15,.16), .30, .34, textures["plate"], textures["plate_nr"])
     material("M_HullCold", (.12,.15,.16), .66, .18, textures["hull"], textures["hull_nr"])
     material("M_HullWarm", (.12,.15,.16), .67, .18, textures["hull2"], textures["hull2_nr"])

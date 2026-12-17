@@ -13,7 +13,15 @@ rem          /join ADDR   connect to a running server instead of hosting,
 rem                       for example 127.0.0.1:27606
 rem          /editor      open Unreal Editor instead of the standalone game
 rem          /wait        run in the foreground until the game exits
-rem          /check       report engine, build and map status, launch nothing
+rem          /nobuild     launch what is already compiled, never rebuild
+rem          /rebuild     rebuild even if nothing is out of date
+rem          /check       report engine, build, map and staleness, launch nothing
+rem
+rem  Before launching, the module and the imported content are checked against the
+rem  sources they came from (Scripts\Rebuild.ps1). A `git pull` makes the sources
+rem  newer than the compiled module, so the next launch recompiles by itself and
+rem  you never run a build that predates the code you just pulled. Anything out of
+rem  date is refreshed first; if that fails, nothing is launched.
 rem
 rem  Point at a different engine install with the DEADAIR_ENGINE environment
 rem  variable when 5.8 is not the one you want.
@@ -29,6 +37,7 @@ set "PROJ=%~dp0..\DeadAir.uproject"
 set "BUILD=%~dp0..\Binaries\Win64\UnrealEditor-DeadAir.dll"
 set "MAP=%~dp0..\Content\Maps\Station06.umap"
 set "SETUP=%~dp0..\Scripts\Setup.ps1"
+set "REBUILD=%~dp0Rebuild.ps1"
 
 set "MONSTER=Listener"
 set "DIFFICULTY=1"
@@ -37,15 +46,19 @@ set "JOIN="
 set "EDITOR="
 set "WAIT="
 set "CHECK="
+set "NOBUILD="
+set "FORCED="
 
 :parse
 if "%~1"=="" goto parsed
-if /i "%~1"=="/menu" ( set "MODE=menu" & shift & goto parse )
-if /i "%~1"=="/join"   ( set "MODE=join" & set "JOIN=%~2" & shift & shift & goto parse )
-if /i "%~1"=="/editor" ( set "EDITOR=1"  & shift & goto parse )
-if /i "%~1"=="/wait"   ( set "WAIT=1"    & shift & goto parse )
-if /i "%~1"=="/check"  ( set "CHECK=1"   & shift & goto parse )
-if /i "%~1"=="/?"      goto usage
+if /i "%~1"=="/menu"    ( set "MODE=menu" & shift & goto parse )
+if /i "%~1"=="/join"    ( set "MODE=join" & set "JOIN=%~2" & shift & shift & goto parse )
+if /i "%~1"=="/editor"  ( set "EDITOR=1"  & shift & goto parse )
+if /i "%~1"=="/wait"    ( set "WAIT=1"    & shift & goto parse )
+if /i "%~1"=="/check"   ( set "CHECK=1"   & shift & goto parse )
+if /i "%~1"=="/nobuild" ( set "NOBUILD=1" & shift & goto parse )
+if /i "%~1"=="/rebuild" ( set "FORCED=-Force" & shift & goto parse )
+if /i "%~1"=="/?"       goto usage
 if "%~1"=="0" ( set "MODE=host" & set "DIFFICULTY=0" & shift & goto parse )
 if "%~1"=="1" ( set "MODE=host" & set "DIFFICULTY=1" & shift & goto parse )
 if "%~1"=="2" ( set "MODE=host" & set "DIFFICULTY=2" & shift & goto parse )
@@ -69,19 +82,38 @@ if not exist "%PROJ%" (
 )
 
 echo build  : %BUILD%
-if not exist "%BUILD%" (
-    echo    ^> not compiled yet. Run Scripts\Setup.ps1 once first, for example:
-    echo      powershell -ExecutionPolicy Bypass -File "%SETUP%" -EngineRoot "%ENGINE%" -NoLaunch
-    exit /b 1
-)
-
 echo map    : %MAP%
-if not exist "%MAP%" (
-    echo    ^> Station06 map missing. Same fix: run Scripts\Setup.ps1 once.
-    exit /b 1
+
+rem With auto-refresh on, a missing module or map is not refused: the refresh step
+rem below compiles the module and regenerates the map. /nobuild promises no build,
+rem so under it the missing file stays an error.
+if defined NOBUILD (
+    if not exist "%BUILD%" (
+        echo    ^> not compiled, and /nobuild promised not to build. Fix with:
+        echo      powershell -ExecutionPolicy Bypass -File "%SETUP%" -EngineRoot "%ENGINE%" -NoLaunch
+        exit /b 1
+    )
+    if not exist "%MAP%" (
+        echo    ^> Station06 map missing, and /nobuild promised not to import it.
+        echo      Same fix as above.
+        exit /b 1
+    )
 )
 
-if defined CHECK exit /b 0
+if defined CHECK (
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%REBUILD%" -EngineRoot "%ENGINE%" -CheckOnly
+    exit /b !errorlevel!
+)
+
+if defined NOBUILD goto launch
+echo refresh: comparing the compiled module and imported content with the sources
+powershell -NoProfile -ExecutionPolicy Bypass -File "%REBUILD%" -EngineRoot "%ENGINE%" !FORCED!
+if errorlevel 1 (
+    echo launch : refused, the refresh did not succeed. Nothing was started.
+    echo          Re-run with /check to see what failed.
+    exit /b 1
+)
+:launch
 
 tasklist /fi "imagename eq UnrealEditor.exe" 2>nul | find /i "UnrealEditor.exe" >nul
 if not errorlevel 1 echo note   : an UnrealEditor.exe is already running; hosting needs port 27606 free
@@ -115,5 +147,7 @@ echo        Difficulty   0 easy, 1 medium, 2 hard, 3 nightmare
 echo        /join ADDR   join a running server instead of hosting
 echo        /editor      open Unreal Editor instead of the game
 echo        /wait        stay in the foreground until the game exits
-echo        /check       report engine, build and map status, launch nothing
+echo        /nobuild     launch the existing build, never refresh it
+echo        /rebuild     refresh even if nothing is out of date
+echo        /check       report engine, build, map and staleness, launch nothing
 exit /b 0

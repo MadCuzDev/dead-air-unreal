@@ -1,5 +1,10 @@
 """Unreal Editor Python script; run after compiling the native module."""
 import os
+import math
+import random
+import struct
+import tempfile
+import wave
 import unreal
 
 ROOT = os.path.abspath(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir()))
@@ -60,6 +65,40 @@ def material(name, color, roughness, metal=0., texture=None, normal=None, emissi
     LIB.save_loaded_asset(mat)
     return mat
 
+def import_claws():
+    # Port the deterministic eight staggered mono claw contacts from Godot.
+    rng = random.Random(51629)
+    delays = [0,399,991,1890,69,644,1420,1680]
+    with tempfile.TemporaryDirectory() as tmp:
+        for i, delay in enumerate(delays):
+            pair = i % 4
+            tone = [1.07,.77,1.28,.91][pair]*rng.uniform(.96,1.04)
+            split = rng.uniform(.006,.014)
+            body = [.78,1.,.36,.57][pair]
+            bite = [.93,.52,.74,1.][pair]
+            noise = slow = 0.
+            data = bytearray(delay*2)
+            for j in range(3600):
+                t = j/24000
+                white = rng.uniform(-1,1)
+                noise += .31*(white-noise)
+                grit = white-noise
+                slow += .064*(noise-slow)
+                hit = math.exp(-t*515)+.32*math.exp(-abs(t-split)*860)
+                rasp = (noise-slow+grit*.034)*math.exp(-t*53)*(.47+.29*math.sin(920*tone*t))
+                phase = math.tau*t*tone
+                shell = math.sin(phase*1070)*.32*math.exp(-t*230)+math.sin(phase*3000)*.26*math.exp(-t*318)
+                knock = math.sin(phase*227+2.1*(1-math.exp(-t*340)))*body*.47*math.exp(-t*86)
+                ring = (math.sin(phase*498)+.44*math.sin(phase*1473))*.073*math.exp(-t*30)
+                sample = ((grit*.74+noise)*hit+shell)*bite+rasp+knock+ring
+                data.extend(struct.pack("<h",int(30000*math.tanh(sample*1.54))))
+            name = "claw_%d"%i
+            path = os.path.join(tmp,name+".wav")
+            with wave.open(path,"wb") as wav:
+                wav.setparams((1,2,24000,0,"NONE","not compressed"))
+                wav.writeframes(data)
+            import_asset(path,DEST+"/Audio",name)
+
 def main():
     for suffix in ("/Textures", "/Materials", "/Audio"):
         LIB.make_directory(DEST + suffix)
@@ -80,6 +119,7 @@ def main():
     material("M_Green", (.05,.9,.4), .4, emission=5.)
     for name in ("step","lock","ping","switch","scream","drone","impact","static","pulse","whisper"):
         import_asset(os.path.join(LEGACY,"audio",name+".wav"), DEST+"/Audio", name)
+    import_claws()
     LIB.make_directory("/Game/Maps")
     if not LIB.does_asset_exist("/Game/Maps/Station06"):
         levels = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)

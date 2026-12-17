@@ -4,6 +4,7 @@
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/GameModeBase.h"
 #include "GameFramework/HUD.h"
+#include "WeaverMotion.h"
 #include "DeckGame.generated.h"
 
 class UCameraComponent;
@@ -11,6 +12,8 @@ class USpotLightComponent;
 class UStaticMeshComponent;
 class UMaterialInterface;
 class UPointLightComponent;
+class USoundAttenuation;
+class UAudioComponent;
 
 USTRUCT()
 struct FDeckRelay {
@@ -54,6 +57,13 @@ public:
     float DialAxis=0;
     float DialTimer=0;
     float Sensitivity=1;
+    bool ReducedFX=false;
+    bool SettingsOpen=false;
+    UPROPERTY() TObjectPtr<UAudioComponent> Drone;
+    UPROPERTY() TObjectPtr<UAudioComponent> RadioNoise;
+    float StepClock=0, PulseClock=0, WhisperClock=14;
+    void ToggleSettings();
+    void ToggleReduced();
     void Capture();
     void Restore();
 private:
@@ -86,6 +96,9 @@ public:
     UPROPERTY(Replicated) TArray<FDeckRelay> Relays;
     UPROPERTY(Replicated) FVector Beast=FVector(2880,1080,0);
     UPROPERTY(Replicated) float BeastYaw=0;
+    UPROPERTY(Replicated) FWeaverMotion Surface;
+    UPROPERTY(Replicated) float Windup=0;
+    UPROPERTY(Replicated) float Rush=0;
     UPROPERTY(Replicated) float Time=0;
     UPROPERTY(Replicated) bool Awake=false;
     UPROPERTY(Replicated) bool Pinned=false;
@@ -114,6 +127,15 @@ private:
     TArray<FVector> Route;
     FVector Heard=FVector::ZeroVector;
     float Memory=0,Rest=0,Repath=0;
+    FWeaverLeg Feet[8];
+    FQuat VisualFrame=FQuat::Identity;
+    FVector VisualCenter=FVector::ZeroVector;
+    FVector PriorRoot=FVector::ZeroVector;
+    FVector RushDirection=FVector::ZeroVector;
+    float Phase=0, Cooldown=0, ClimbDelay=0, ListenerStep=0;
+    bool RigReady=false;
+    bool WasAwake=false;
+    UPROPERTY() TObjectPtr<USoundAttenuation> SpatialAudio;
     bool VisualWeaver=false;
     int32 LastCleared=0;
     void BuildDeck();
@@ -121,6 +143,9 @@ private:
     void BuildRelays();
     void UpdateVisuals(float Delta);
     void Hunt(float Delta,const TArray<ADeckCharacter*>& Active);
+    bool MoveOnSurface(float Delta,ADeckCharacter* Target,float Closest,const FVector& Nearest);
+    void AnimateWeaver(float Delta,const FVector& Root,const FQuat& Orientation,bool Reset);
+    void SpatialCue(const TCHAR* Name,FVector Position,float Volume,float Pitch);
 };
 
 UCLASS()

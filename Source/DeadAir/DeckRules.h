@@ -36,9 +36,13 @@ namespace Deck {
         {40,1.07,1.08,2400,1200,3.5,4,1.25,.7,1.08},
         {24,1.15,1.18,2800,1500,2.2,2.5,1.5,.5,1.15}
     };
-    inline bool Sight(FVector A,FVector B) {
+    inline bool Free(FVector P,float R=48.f){
+        for(float X:{-R,R})for(float Y:{-R,R})if(!Open(Grid(P+FVector(X,Y,0))))return false;
+        return true;
+    }
+    inline bool Sight(FVector A,FVector B,float Radius=0.f) {
         int Steps=FMath::Max(1,FMath::CeilToInt(FVector::Dist2D(A,B)/38.f));
-        for(int I=1;I<Steps;++I) if(!Open(Grid(FMath::Lerp(A,B,float(I)/Steps)))) return false;
+        for(int I=1;I<Steps;++I){const FVector P=FMath::Lerp(A,B,float(I)/Steps);if(!Open(Grid(P))||(Radius>0&&!Free(P,Radius)))return false;}
         return true;
     }
     inline TArray<FVector> Path(FVector A,FVector B){

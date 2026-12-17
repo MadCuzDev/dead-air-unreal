@@ -14,7 +14,7 @@ Legacy revision: 80e1a8a9c5bfd09eb504b596903838e2dcb300a3. The handover reports 
 | Weaver spatial footfalls | Eight generated mono taps; local spatial playback and surface pitch |
 | Station dressing | Original props, texture imports, vertex colors, fan rotation, fixture lighting, alarm lights |
 | Audio | Receiver static, drone, heartbeat, whispers, footstep and basic events; mix not exact |
-| Title, lobby, end and settings | Functional native Canvas source; original UI styling and network-failure flow not fully matched |
+| Title, lobby, end and settings | Original 1280×720 Canvas layout, original staged fonts/colors, title camera and monster preview, host/join fields, lobby, guide, help, settings, pause/end pages ported; local interaction/visual comparison and network-failure flow still require validation |
 | Listen server | Implemented; requires two- to four-player validation |
 | DLSS | Optional vendor adapter and installer; SDK and hardware tests outstanding |
 | FSR, XeSS, frame generation, Reflex | Not yet implemented |

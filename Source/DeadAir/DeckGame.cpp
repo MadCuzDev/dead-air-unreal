@@ -243,8 +243,12 @@ void ADeckCharacter::AdjustVolume(float D){Volume=FMath::Clamp(Volume+D,0.f,1.f)
 void ADeckCharacter::AdjustBrightness(float D){Brightness=FMath::Clamp(Brightness+D,.5f,2.f);if(GConfig){GConfig->SetFloat(TEXT("DeadAir.Settings"),TEXT("Brightness"),Brightness,GGameUserSettingsIni);GConfig->Flush(false,GGameUserSettingsIni);}}
 void ADeckCharacter::ReturnTitle(){UGameplayStatics::OpenLevel(this,FName(TEXT("/Game/Maps/Station06")),true,TEXT("Title=1"));}
 void ADeckCharacter::ToggleSettings(){
+    auto* PC=Cast<APlayerController>(GetController());
+    if(PC)if(auto* HUD=Cast<ADeckHUD>(PC->GetHUD())){HUD->MenuEscape();return;}
     SettingsOpen=!SettingsOpen;WantsSprint=false;WantsFocus=false;Using=false;DialAxis=0;
 }
+void ADeckCharacter::SetMousePercent(int32 Percent){ChangeSensitivity(FMath::Clamp(Percent,1,400)/100.f-Sensitivity);}
+void ADeckCharacter::PlayMenuClick(){if(auto* Sound=LoadObject<USoundBase>(nullptr,TEXT("/Game/DeadAirImported/Audio/switch.switch")))UGameplayStatics::PlaySound2D(this,Sound,.35f*Volume);}
 void ADeckCharacter::ToggleReduced(){
     ReducedFX=!ReducedFX;if(GConfig){GConfig->SetBool(TEXT("DeadAir.Settings"),TEXT("ReducedFX"),ReducedFX,GGameUserSettingsIni);GConfig->Flush(false,GGameUserSettingsIni);}
 }
@@ -287,7 +291,7 @@ void ADeckCharacter::Tick(float Delta){
     const bool LocalFocus=IsLocallyControlled()?WantsFocus&&Power>0:Focus;
     const bool LocalSprint=IsLocallyControlled()?WantsSprint&&Energy>0:Sprint;
     GetCharacterMovement()->MaxWalkSpeed=(Down||Using||SettingsOpen||(State(this)&&(State(this)->Result||State(this)->FrontEnd)))?0:(LocalFocus?200:(LocalSprint?560:325));
-    Torch->SetVisibility(!Down&&(Lamp||Focus));
+    Torch->SetVisibility(!Down&&(Lamp||Focus)&&(!State(this)||!State(this)->FrontEnd));
     Torch->SetOuterConeAngle(Focus?17:36);Torch->SetIntensity(Focus?30000:16000);
     if(IsLocallyControlled()){
         auto* S=State(this);
@@ -306,7 +310,21 @@ void ADeckCharacter::Tick(float Delta){
             if(Dist<1600&&PulseClock<=0){if(auto* Sound=LoadObject<USoundBase>(nullptr,TEXT("/Game/DeadAirImported/Audio/pulse.pulse")))UGameplayStatics::PlaySound2D(this,Sound,.5f*(1-Dist/1800)*Volume);PulseClock=.45+Dist*.00045;}
         }
     }else Camera->SetRelativeLocation(FVector(0,0,Down?-41:75));
-    Camera->SetFieldOfView(FMath::FInterpTo(Camera->FieldOfView,Sprint?97.f:90.f,Delta,6));
+    // Godot preview camera, translated from metres and Y-up to UE cm/Z-up.
+    const auto* S=State(this);
+    if(IsLocallyControlled()&&S&&S->FrontEnd){
+        const float T=GetWorld()->GetTimeSeconds();
+        Camera->bUsePawnControlRotation=false;
+        Camera->SetWorldLocation(FVector(474,1125,S->Weaver?86+2.7*FMath::Sin(T*.6f):114+3.8*FMath::Sin(T*.44f)));
+        Camera->SetWorldRotation(FRotator(1.72f,-17.23f-FMath::Sin(T*.23f)*1.03f,-.97f));
+        float Aspect=16.f/9.f;
+        if(auto* PC=Cast<APlayerController>(GetController())){int32 X=0,Y=0;PC->GetViewportSize(X,Y);if(Y>0)Aspect=float(X)/Y;}
+        Camera->SetFieldOfView(FMath::RadiansToDegrees(2*FMath::Atan(FMath::Tan(FMath::DegreesToRadians((S->Weaver?46.f:51.f)*.5f))*Aspect)));
+    }else{
+        Camera->bUsePawnControlRotation=true;
+        Camera->SetRelativeRotation(FRotator::ZeroRotator);
+        Camera->SetFieldOfView(FMath::FInterpTo(Camera->FieldOfView,Sprint?97.f:90.f,Delta,6));
+    }
 }
 
 ADeckState::ADeckState(){PrimaryActorTick.bCanEverTick=true;SetNetUpdateFrequency(20.f);}
@@ -461,20 +479,23 @@ void ADeckState::UpdateVisuals(float Delta){
     if(RelayActors.Num()!=Relays.Num())BuildRelays();
     else for(int I=0;I<RelayActors.Num();++I)if(!RelayActors[I]->GetActorLocation().Equals(Relays[I].Position,1)){BuildRelays();break;}
     const FVector Old=Monster->GetActorLocation();
+    const bool Preview=FrontEnd!=0;
+    const FVector DisplayBeast=Preview?FVector((Weaver?3.04:3.84)*Deck::Cell,3*Deck::Cell,0):Beast;
+    const float DisplayYaw=Preview?(Weaver?166.2f:178.3f):BeastYaw;
     if(Weaver){
-        const FQuat Target=Surface.OnFloor()?FRotator(0,BeastYaw,0).Quaternion():Surface.Frame;
-        const FVector Center=Beast+FVector(0,0,Surface.Height);
+        const FQuat Target=Preview||Surface.OnFloor()?FRotator(0,DisplayYaw,0).Quaternion():Surface.Frame;
+        const FVector Center=DisplayBeast+FVector(0,0,Preview?73:Surface.Height);
         const bool Reset=!RigReady||FVector::DistSquared(Center,VisualCenter)>115*115;
         float K=Reset||Surface.Mode==EWeaverSurface::Drop?1.f:FMath::Min(1.f,Delta*23);
         VisualCenter=FMath::Lerp(VisualCenter,Center,K);
         VisualFrame=FQuat::Slerp(VisualFrame,Target,K).GetNormalized();
         FVector Root=VisualCenter-VisualFrame.RotateVector(FVector::UpVector)*73;
         Monster->SetActorLocationAndRotation(Root,VisualFrame);
-        if(Awake)AnimateWeaver(Delta,Root,VisualFrame,Reset);
+        if(Awake||Preview)AnimateWeaver(Delta,Root,VisualFrame,Reset);
         else RigReady=false;
     }else{
-        FVector Pos=FVector::Dist2D(Old,Beast)>300?Beast:FMath::VInterpTo(Old,Beast,Delta,14);
-        Monster->SetActorLocationAndRotation(Pos,FRotator(0,BeastYaw-90,0));
+        FVector Pos=Preview||FVector::Dist2D(Old,DisplayBeast)>300?DisplayBeast:FMath::VInterpTo(Old,DisplayBeast,Delta,14);
+        Monster->SetActorLocationAndRotation(Pos,FRotator(0,DisplayYaw-90,0));
         const float T=GetWorld()->GetTimeSeconds();
         const bool Moving=Awake&&!Pinned&&FVector::Dist2D(Old,Pos)>.3;
         const float Gait=Moving?FMath::Sin(T*9)*27: FMath::Sin(T*2)*1.2;
@@ -487,7 +508,8 @@ void ADeckState::UpdateVisuals(float Delta){
             SpatialCue(TEXT("step"),Pos,.7,.52);ListenerStep=.48;
         }
     }
-    Monster->SetActorHiddenInGame(!Awake);
+    Monster->SetActorHiddenInGame(!Awake&&!Preview);
+    for(const auto& A:RelayActors)if(A)A->SetActorHiddenInGame(Preview);
     if(Awake&&!WasAwake)SpatialCue(TEXT("scream"),Monster->GetActorLocation(),.8,1);
     WasAwake=Awake;
     for(int I=0;I<RelayMarkers.Num();++I){UMaterialInterface* M=Relays[I].Done?Green.Get():Amber.Get();if(M)RelayMarkers[I]->SetMaterial(0,M);}
@@ -500,7 +522,7 @@ void ADeckState::UpdateVisuals(float Delta){
         float Flick=Mild?1.f:(Pulse<.07||(Pulse>.12&&Pulse<.18))?.05f:1.f;
         L->SetLightColor(Cleared==3?FLinearColor(1,.05,.01):OriginalLightColors[I]);
         L->SetIntensity(LightPower[I]*Flick*(Cleared==3?(Mild?.47f:.52f+.32f*FMath::Sin(T*4.3f)):1.f));
-        if(Local){const float D=FVector::DistSquared(L->GetComponentLocation(),Local->GetActorLocation());L->SetVisibility(D<2500*2500);L->SetCastShadows(D<700*700);}
+        if(Local){const float D=FVector::DistSquared(L->GetComponentLocation(),Local->Camera->GetComponentLocation());L->SetVisibility(D<2500*2500);L->SetCastShadows(D<700*700);}
     }
     for(const auto& Fan:Fans)if(Fan)Fan->AddLocalRotation(FRotator(0,0,Delta*52.5f));
 }
@@ -634,7 +656,19 @@ void ADeckMode::RestartPlayer(AController* NewPlayer){
 }
 FString ADeckMode::InitNewPlayer(APlayerController* P,const FUniqueNetIdRepl& Id,const FString& Options,const FString& Portal){
     if(GetNumPlayers()>=4)return TEXT("Crew is full (4 operators)");
-    return Super::InitNewPlayer(P,Id,Options,Portal);
+    FString Error=Super::InitNewPlayer(P,Id,Options,Portal);
+    if(Error.IsEmpty()&&P&&P->PlayerState){
+        FString Nick=UGameplayStatics::ParseOption(Options,TEXT("Name")).ToUpper().Left(12);
+        FString Clean;for(TCHAR Ch:Nick)if(FChar::IsAlnum(Ch)||Ch=='_'||Ch=='-'||Ch==' ')Clean.AppendChar(Ch);
+        Clean.TrimStartAndEndInline();if(Clean.IsEmpty())Clean=TEXT("DIVER");
+        FString Unique=Clean;
+        for(int32 I=0;I<4;++I){
+            bool Taken=false;if(GameState)for(const auto& PS:GameState->PlayerArray)if(PS&&PS!=P->PlayerState&&PS->GetPlayerName()==Unique)Taken=true;
+            if(!Taken)break;Unique=Clean.Left(9)+FString::Printf(TEXT("-%d"),I+2);
+        }
+        P->PlayerState->SetPlayerName(Unique);
+    }
+    return Error;
 }
 void ADeckHUD::DrawHUD(){
     Super::DrawHUD();
@@ -644,8 +678,8 @@ void ADeckHUD::DrawHUD(){
         LastLoggedScreen=CurrentScreen;
         UE_LOG(LogTemp,Display,TEXT("DeadAir: HUD screen=%d relays=%d pawn=%s"),CurrentScreen,S->Relays.Num(),*GetNameSafe(P));
     }
-    if(S->FrontEnd||S->Result){DrawFrontEnd(P,S);return;}
-    if(LastScreen!=-1&&!P->SettingsOpen){if(auto* PC=GetOwningPlayerController()){PC->bShowMouseCursor=false;PC->SetInputMode(FInputModeGameOnly());}LastScreen=-1;}
+    if(S->FrontEnd||S->Result||P->SettingsOpen){DrawFrontEnd(P,S);return;}
+    if(LastScreen!=-1){if(auto* PC=GetOwningPlayerController()){PC->bShowMouseCursor=false;PC->SetInputMode(FInputModeGameOnly());}LastScreen=-1;MouseWasDown=false;}
     FLinearColor Pale(.65,.9,.93),Orange(1,.45,.1);
     DrawText(TEXT("DEAD AIR  /  STATION 06"),Pale,28,22,nullptr,1.5);
     const TCHAR* Levels[]={TEXT("EASY"),TEXT("MEDIUM"),TEXT("HARD"),TEXT("NIGHTMARE")};
@@ -657,26 +691,6 @@ void ADeckHUD::DrawHUD(){
     DrawText(FString::Printf(TEXT("F1 Listener  F2 Weaver  F3 Difficulty  |  F5/F6 Sensitivity %d%%  F7 Reset"),FMath::RoundToInt(P->Sensitivity*100)),Pale,28,Canvas->SizeY-35);
     const float CX=Canvas->SizeX*.5f,CY=Canvas->SizeY*.5f;
     DrawRect(Pale,CX-2,CY-2,4,4);
-    if(P->SettingsOpen){
-        if(LastScreen!=4){LastScreen=4;if(auto* PC=GetOwningPlayerController()){PC->bShowMouseCursor=true;FInputModeGameAndUI Mode;Mode.SetHideCursorDuringCapture(false);PC->SetInputMode(Mode);}}
-        DrawRect(FLinearColor(.008,.02,.025,.97),CX-270,CY-160,540,320);
-        DrawText(TEXT("SETTINGS  /  ESC TO RESUME"),Pale,CX-235,CY-130,nullptr,1.4);
-        DrawText(FString::Printf(TEXT("Mouse sensitivity: %d%%  [F5 - / F6 + / F7 reset]"),FMath::RoundToInt(P->Sensitivity*100)),Pale,CX-235,CY-70);
-        DrawText(FString::Printf(TEXT("Reduced FX: %s  [F8]"),P->ReducedFX?TEXT("ON"):TEXT("OFF")),Pale,CX-235,CY-25);
-        DrawText(FString::Printf(TEXT("Upscaling: %s  [F9]"),*P->UpscalerLabel),Pale,CX-235,CY+20);
-        DrawText(FString::Printf(TEXT("Volume %d%%   /   Brightness %d%%"),FMath::RoundToInt(P->Volume*100),FMath::RoundToInt(P->Brightness*100)),Pale,CX-235,CY+52);
-        if(auto* PC=GetOwningPlayerController()){
-            float MX=0,MY=0;PC->GetMousePosition(MX,MY);bool Click=PC->WasInputKeyJustPressed(EKeys::LeftMouseButton);
-            auto B=[&](const TCHAR* T,float X,float Y,float W){bool Hover=MX>=X&&MX<X+W&&MY>=Y&&MY<Y+28;DrawRect(Hover?FLinearColor(.12,.27,.32):FLinearColor(.035,.09,.11),X,Y,W,28);DrawText(T,Pale,X+7,Y+5);return Click&&Hover;};
-            if(B(TEXT("VOL -"),CX-235,CY+82,83))P->AdjustVolume(-.1);
-            if(B(TEXT("VOL +"),CX-145,CY+82,83))P->AdjustVolume(.1);
-            if(B(TEXT("LIGHT -"),CX-55,CY+82,90))P->AdjustBrightness(-.1);
-            if(B(TEXT("LIGHT +"),CX+43,CY+82,90))P->AdjustBrightness(.1);
-            if(B(TEXT("TITLE"),CX+145,CY+82,90))P->ReturnTitle();
-        }
-        DrawText(GetNetMode()==NM_Standalone?TEXT("Solo shift paused."):TEXT("Co-op simulation continues."),Orange,CX-235,CY+125);
-        return;
-    }
     if(P->Down)DrawText(FString::Printf(TEXT("SIGNAL LOST  /  REVIVE %d%%"),FMath::RoundToInt(P->Revive*100)),Orange,CX-130,CY+40);
     int I=P->Tuning>=0?P->Tuning:S->Nearby(P);
     if(S->Relays.IsValidIndex(I)&&!P->Down){
@@ -858,7 +872,7 @@ void ADeckState::AnimateWeaver(float Delta,const FVector& Root,const FQuat& Orie
             BeamBetween(Legs[I*6+M-1],Orientation.UnrotateVector(J[M-1]-Root),Orientation.UnrotateVector(J[M]-Root),Width[M-1]*Scale);
         }
         if(FVector::DistSquared(J[6],Leg.Foot)>25){Leg.Foot=J[6];Leg.Planted=false;Landed=false;}
-        if(Landed&&!Pinned&&!Warn&&!Drop&&!Result&&Speed>1){
+        if(Landed&&!FrontEnd&&!Pinned&&!Warn&&!Drop&&!Result&&Speed>1){
             const FString Name=FString::Printf(TEXT("claw_%d"),I);
             const float Pitch=Leg.Normal.Z>.65?.88:Leg.Normal.Z<-.65?1.26:1.08;
             SpatialCue(*Name,Leg.Foot,.30f,Pitch*(Rush>0?1.14f:1.f));
@@ -866,77 +880,3 @@ void ADeckState::AnimateWeaver(float Delta,const FVector& Root,const FQuat& Orie
     }
 }
 
-void ADeckHUD::DrawFrontEnd(ADeckCharacter* P,ADeckState* S){
-    auto* PC=GetOwningPlayerController();if(!PC)return;
-    const int Screen=S->Result?3:S->FrontEnd;
-    if(LastScreen!=Screen){
-        LastScreen=Screen;EditingAddress=false;PC->bShowMouseCursor=true;
-        FInputModeGameAndUI Mode;Mode.SetHideCursorDuringCapture(false);PC->SetInputMode(Mode);
-        if(GConfig)GConfig->GetString(TEXT("DeadAir.Settings"),TEXT("Address"),Address,GGameUserSettingsIni);
-    }
-    const float W=Canvas->SizeX,H=Canvas->SizeY;
-    const float Scale=FMath::Min(W/1280.f,H/720.f);
-    const float X=W*.5-280*Scale,Top=H*.5-312*Scale;
-    const FLinearColor Pale(.65,.9,.93),Orange(1,.46,.12);
-    DrawRect(FLinearColor(.008,.018,.023,.94),0,0,W,H);
-    DrawText(TEXT("D E A D   A I R"),Pale,X,Top,nullptr,3*Scale);
-    DrawText(TEXT("STATION 06   /   NORTH ATLANTIC"),Orange,X,Top+56*Scale,nullptr,1.2*Scale);
-    float MX=0,MY=0;PC->GetMousePosition(MX,MY);
-    const bool Click=PC->WasInputKeyJustPressed(EKeys::LeftMouseButton);
-    const auto Button=[&](const FString& Name,float Y,bool Enabled=true){
-        float BX=X,BY=Top+Y*Scale,BW=560*Scale,BH=35*Scale;
-        bool Hover=MX>=BX&&MX<=BX+BW&&MY>=BY&&MY<=BY+BH;
-        DrawRect(Hover&&Enabled?FLinearColor(.10,.23,.27):FLinearColor(.025,.065,.08),BX,BY,BW,BH);
-        DrawText(Name,Enabled?Pale:FLinearColor(.3,.4,.42),BX+12*Scale,BY+7*Scale,nullptr,1.05*Scale);
-        return Enabled&&Hover&&Click;
-    };
-    const auto Travel=[&](int Mode){
-        const FString Opt=Deck::RoundOptions(S->Weaver,S->Difficulty,Mode==2,Mode==2);
-        if(GConfig){GConfig->SetBool(TEXT("DeadAir.Settings"),TEXT("Weaver"),S->Weaver,GGameUserSettingsIni);GConfig->SetInt(TEXT("DeadAir.Settings"),TEXT("Difficulty"),S->Difficulty,GGameUserSettingsIni);GConfig->Flush(false,GGameUserSettingsIni);}
-        UGameplayStatics::OpenLevel(this,FName(TEXT("/Game/Maps/Station06")),true,Opt);
-    };
-    if(Screen==3){
-        DrawText(S->Result>0?TEXT("EXTRACTION SUCCESSFUL"):TEXT("SIGNAL LOST"),Orange,X,Top+130*Scale,nullptr,2*Scale);
-        if(Button(TEXT("NEW SHIFT"),210,S->HasAuthority())){
-            StartRound(this,S->Weaver,S->Difficulty);
-            return;
-        }
-        if(Button(TEXT("RETURN TO TITLE"),260))UGameplayStatics::OpenLevel(this,FName(TEXT("/Game/Maps/Station06")),true,TEXT("Title=1"));
-        return;
-    }
-    bool CanChoose=S->HasAuthority();
-    const TCHAR* Levels[]={TEXT("EASY"),TEXT("MEDIUM"),TEXT("HARD"),TEXT("NIGHTMARE")};
-    if(Button(FString::Printf(TEXT("MONSTER  /  %s"),S->Weaver?TEXT("WEAVER"):TEXT("LISTENER")),100,CanChoose))S->Weaver=!S->Weaver;
-    if(Button(FString::Printf(TEXT("DIFFICULTY  /  %s"),Levels[FMath::Clamp(S->Difficulty,0,3)]),140,CanChoose))S->Difficulty=(S->Difficulty+1)%4;
-    if(Screen==1){
-        if(Button(TEXT("SOLO SHIFT"),190)){Travel(0);return;}
-        if(Button(TEXT("HOST CO-OP"),230)){Travel(2);return;}
-        if(Button(FString::Printf(TEXT("HOST ADDRESS  /  %s%s"),*Address,EditingAddress?TEXT("_"):TEXT("")),270))EditingAddress=!EditingAddress;
-        if(EditingAddress){
-            const FString Keys=TEXT("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ");
-            for(TCHAR Ch:Keys){FKey Key(FName(*FString::Chr(Ch)));if(Ch>='0'&&Ch<='9'){static const FKey Digits[]={EKeys::Zero,EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,EKeys::Five,EKeys::Six,EKeys::Seven,EKeys::Eight,EKeys::Nine};Key=Digits[Ch-'0'];}
-                if(PC->WasInputKeyJustPressed(Key)&&Address.Len()<100)Address.AppendChar(FChar::ToLower(Ch));}
-            if(PC->WasInputKeyJustPressed(EKeys::Period)&&Address.Len()<100)Address.AppendChar('.');
-            if(PC->WasInputKeyJustPressed(EKeys::Hyphen)&&Address.Len()<100)Address.AppendChar('-');
-            if(PC->WasInputKeyJustPressed(EKeys::Semicolon)&&Address.Len()<100)Address.AppendChar(':');
-            if(PC->WasInputKeyJustPressed(EKeys::BackSpace)&&Address.Len())Address.LeftChopInline(1);
-            if(PC->WasInputKeyJustPressed(EKeys::Enter))EditingAddress=false;
-        }
-        if(Button(TEXT("JOIN CREW"),310,!Address.IsEmpty())){
-            FString Destination=Address;if(!Destination.Contains(TEXT(":")))Destination+=TEXT(":27606");
-            if(GConfig){GConfig->SetString(TEXT("DeadAir.Settings"),TEXT("Address"),*Address,GGameUserSettingsIni);GConfig->Flush(false,GGameUserSettingsIni);}
-            PC->ClientTravel(Destination,TRAVEL_Absolute);return;
-        }
-    }else{
-        DrawText(FString::Printf(TEXT("CREW  /  %d OF 4 CONNECTED"),S->PlayerArray.Num()),Orange,X,Top+190*Scale,nullptr,1.3*Scale);
-        if(Button(TEXT("START SHIFT"),240,CanChoose)){
-            StartRound(this,S->Weaver,S->Difficulty);return;
-        }
-        if(Button(TEXT("LEAVE LOBBY"),280)){UGameplayStatics::OpenLevel(this,FName(TEXT("/Game/Maps/Station06")),true,TEXT("Title=1"));return;}
-    }
-    if(Button(FString::Printf(TEXT("UPSCALING  /  %s"),*P->UpscalerLabel),365))P->CycleUpscaler();
-    if(Button(FString::Printf(TEXT("REDUCED FX  /  %s"),P->ReducedFX?TEXT("ON"):TEXT("OFF")),405))P->ToggleReduced();
-    DrawText(FString::Printf(TEXT("MOUSE %d%%  /  F5 lower, F6 raise, F7 reset"),FMath::RoundToInt(P->Sensitivity*100)),Pale,X,Top+452*Scale,nullptr,Scale);
-    DrawText(TEXT("WASD MOVE   /   RMB FOCUS   /   E + A/D TUNE   /   TAB MAP"),Pale,X,Top+485*Scale,nullptr,Scale);
-    if(Screen==1&&Button(TEXT("QUIT"),530))PC->ConsoleCommand(TEXT("quit"));
-}

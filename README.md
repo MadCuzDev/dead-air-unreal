@@ -4,7 +4,7 @@ Independent Unreal Engine 5.8 C++ remake of [Dead Air Remastered](https://github
 
 ## Status
 
-The native port through commit 0fa60a7 was reported compiled, imported and launched locally on UE 5.8.4, with the Deck automation test passing. The source contains title/lobby, multiplayer round options, Weaver surface movement and 48-link gait, spatial claw contacts, original props and vertex materials, first-person receiver, Listener animation, audio and settings. The local handover reported a title-screen startup issue; the subsequent launch-routing fix and Launch automation test still require local verification. See [migration checklist](Docs/Migration.md) for outstanding parity and test requirements.
+The native port through commit 0fa60a7 was reported compiled, imported and launched locally on UE 5.8.4, with the Deck automation test passing. The source contains title/lobby, multiplayer round options, Weaver surface movement and 48-link gait, spatial claw contacts, original props and vertex materials, first-person receiver, Listener animation, audio and settings. Qwen subsequently reported the launch-routing tests and title screen working at 1d499d0. The menu has now been ported from Legacy/game/ui.gd, including its original fonts, coordinates, animated station camera and monster preview. This newer UI needs local build and interaction testing. See [migration checklist](Docs/Migration.md) for outstanding parity and test requirements.
 
 ## Windows setup
 
@@ -23,7 +23,7 @@ Use the actual engine directory if the launcher installed elsewhere. Setup copie
 
 ## Controls
 
-WASD / mouse, Shift sprint, F flashlight, RMB focus/pin, E hold near relay + A/D tune or hold E near downed teammate, Q ping, Tab map. Esc opens settings; F5/F6/F7 change/reset sensitivity, F8 reduced FX, F9 upscaling, F11 fullscreen. Use the title screen to choose monster and difficulty, start solo, host a lobby, or enter a host address and join. The lobby host starts the shift. F1/F2/F3 remain direct-development round shortcuts.
+WASD / mouse, Shift sprint, F flashlight, RMB focus/pin, E hold near relay + A/D tune or hold E near downed teammate, Q ping, Tab map. Esc opens the pause menu; F5/F6/F7 change/reset sensitivity, F8 reduced FX, F9 upscaling, F11 fullscreen. Use the title screen to choose monster and difficulty, start solo, open Host Co-op or Join Crew, read the field manual and difficulty help, and adjust settings (including the original 1–400% mouse slider). The lobby host starts the shift. F1/F2/F3 remain direct-development round shortcuts.
 
 For multiplayer use matching commits and builds. The host listens on UDP 27606. Unreal and the old Godot edition are not wire-compatible. Direct IP only; no matchmaking, voice or external backend.
 

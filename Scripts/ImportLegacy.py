@@ -5,6 +5,7 @@ import random
 import struct
 import tempfile
 import wave
+import shutil
 import unreal
 
 ROOT = os.path.abspath(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir()))
@@ -136,6 +137,11 @@ def import_claws():
             import_asset(path,DEST+"/Audio",name)
 
 def main():
+    # Keep the original SIL-licensed UI typefaces as staged runtime font data.
+    fonts = os.path.join(ROOT,"Content","LegacyRaw","fonts")
+    os.makedirs(fonts,exist_ok=True)
+    for filename in ("DMMono_400Regular.ttf","BarlowCondensed_700Bold.ttf","BebasNeue_400Regular.ttf","dm-mono.txt","barlow-condensed.txt","bebas-neue.txt"):
+        shutil.copy2(os.path.join(LEGACY,"fonts",filename),os.path.join(fonts,filename))
     for suffix in ("/Textures", "/Materials", "/Audio"):
         LIB.make_directory(DEST + suffix)
     textures = {}

@@ -79,6 +79,8 @@ public:
     UPROPERTY() TObjectPtr<UProceduralMeshComponent> CrewShell;
     void InitLocal();
     void ToggleSettings();
+    void SetMousePercent(int32 Percent);
+    void PlayMenuClick();
     void ToggleReduced();
     void Capture();
     void Restore();
@@ -191,10 +193,19 @@ class ADeckHUD : public AHUD {
     GENERATED_BODY()
 public:
     virtual void DrawHUD() override;
+    void MenuEscape();
 private:
-    FString Address=TEXT("127.0.0.1:27606");
+    enum class EPage : uint8 { Title, Host, Join, Connecting, Lobby, Guide, Help, Options, Pause, Settings, End };
+    EPage Page=EPage::Title, HelpFrom=EPage::Title;
+    FString Address=TEXT("127.0.0.1"),Nick=TEXT("DIVER"),MenuNotice;
     int32 LastScreen=-1;
     int32 LastLoggedScreen=-2;
-    bool EditingAddress=false;
+    int32 EditField=0;
+    bool MouseWasDown=false,DraggingSlider=false,SelectAll=false;
+    double ConnectStarted=0;
     void DrawFrontEnd(ADeckCharacter* P,ADeckState* S);
+    void SetPage(EPage Next);
+    void SaveMenu(ADeckState* S);
+    void EditText(APlayerController* PC,FString& Value,int32 Limit,bool IsName);
+
 };

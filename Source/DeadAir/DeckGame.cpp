@@ -14,7 +14,7 @@
 #include "Engine/World.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
-#include "Engine/GameUserSettings.h"
+#include "GameFramework/GameUserSettings.h"
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
@@ -290,7 +290,7 @@ void ADeckCharacter::Tick(float Delta){
         if(Drone){if(!Drone->IsPlaying())Drone->Play();Drone->SetVolumeMultiplier(.22f*Volume);}
         if(RadioNoise){if(!RadioNoise->IsPlaying())RadioNoise->Play();float V=.001f;if(S&&!S->FrontEnd&&!S->Result){if(S->Awake)V=.35f*FMath::Clamp(1.f-float(FVector::Dist2D(GetActorLocation(),S->Beast))/2300.f,0.f,1.f);if(Tuning>=0)V=.22f;}RadioNoise->SetVolumeMultiplier(V*Volume);}
         if(Receiver){Receiver->SetVisibility(!Down&&(!S||!S->FrontEnd));Receiver->SetRelativeLocation(FVector(45,27,-22+(Moving&&!ReducedFX?FMath::Sin(T*9)*.6:0)-(Sprint?5:0)));}
-        if(WhisperClock<=0&&S&&!S->FrontEnd&&!S->Result){Cue(GetWorld(),TEXT("whisper"),GetActorLocation()+FRotator(0,FMath::FRandRange(0,360),0).Vector()*300);WhisperClock=FMath::FRandRange(17,38);}
+        if(WhisperClock<=0&&S&&!S->FrontEnd&&!S->Result){Cue(GetWorld(),TEXT("whisper"),GetActorLocation()+FRotator(0,FMath::FRandRange(0.f,360.f),0).Vector()*300);WhisperClock=FMath::FRandRange(17.f,38.f);}
         if(Moving&&StepClock<=0){if(auto* Sound=LoadObject<USoundBase>(nullptr,TEXT("/Game/DeadAirImported/Audio/step.step")))UGameplayStatics::PlaySound2D(this,Sound,(Sprint?.32:.16)*Volume,FMath::FRandRange(.86,1.13));StepClock=Sprint?.275:.449;}
         if(S&&S->Awake&&!S->Result){
             float Dist=FVector::Dist2D(GetActorLocation(),S->Beast);
@@ -726,16 +726,16 @@ bool ADeckState::MoveOnSurface(float Delta,ADeckCharacter* Target,float Closest,
     double Best=-1e20;
     for(auto D:Deck::Directions){
         if(Deck::Open(Cell+D))continue;
-        FVector Wall(D.X,D.Y,0),Tangent(-Wall.Y,Wall.X,0);
+        FVector Face(D.X,D.Y,0),Tangent(-Face.Y,Face.X,0);
         if(FVector::DotProduct(Tangent,Toward)<0)Tangent=-Tangent;
-        FVector Anchor=Deck::At(Cell)+Wall*(180-98);
+        FVector Anchor=Deck::At(Cell)+Face*(180-98);
         Anchor+=Tangent*FMath::Clamp(FVector::DotProduct(Beast-Anchor,Tangent),-92.,32.);
-        if(!Deck::Sight(Beast,Anchor,31)||!Supported(Anchor,Wall))continue;
+        if(!Deck::Sight(Beast,Anchor,31)||!Supported(Anchor,Face))continue;
         float Available=0;
-        for(int I=1;I<=16;++I){FVector P=Anchor+Tangent*20*I;if(!Supported(P,Wall)||!Supported(P+Tangent*48,Wall))break;Available+=20;}
+        for(int I=1;I<=16;++I){FVector P=Anchor+Tangent*20*I;if(!Supported(P,Face)||!Supported(P+Tangent*48,Face))break;Available+=20;}
         if(Available<40)continue;
         double Score=FVector::DotProduct(Tangent,Toward)*250+Available-.5*FVector::Dist2D(Beast,Anchor);
-        if(Score<=Best)continue;Best=Score;S.Wall=Wall;S.Along=Tangent;S.Anchor=Anchor;S.WallTime=Available/200;
+        if(Score<=Best)continue;Best=Score;S.Wall=Face;S.Along=Tangent;S.Anchor=Anchor;S.WallTime=Available/200;
     }
     if(Best<=-1e19){ClimbDelay=.28;return false;}
     S.Start=Beast;S.Mode=EWeaverSurface::Wall;S.Elapsed=0;S.Frame=FRotator(0,BeastYaw,0).Quaternion();Route.Reset();Repath=0;return true;
@@ -760,7 +760,7 @@ void ADeckState::AnimateWeaver(float Delta,const FVector& Root,const FQuat& Orie
     const float Wind=Windup>0?1-Windup/.83f:Surface.Mode==EWeaverSurface::Ambush?FMath::Clamp(Surface.Elapsed/.76f,0.f,1.f):0;
     const FVector Center=Root+Up*(55-12.6*Wind+(Surface.OnFloor()?0:9.5));
     const FVector Sockets[]={{30.2,22.3,-2.5},{16.2,28.7,-4.1},{.8,30,-4},{-14,25.8,-2.5}};
-    const FVector Fans[]={{252,104,0},{129,213,0},{-65,222,0},{-218,131,0}};
+    const FVector Spread[]={{252,104,0},{129,213,0},{-65,222,0},{-218,131,0}};
     const float Length[]={14.7,70.4,14.9,61.4,57.5,23.7};
     const float Width[]={18.4,16,14.6,13.4,9.4,5.6};
     const float Flex[]={.85,.23,-.37,-.86};
@@ -777,7 +777,7 @@ void ADeckState::AnimateWeaver(float Delta,const FVector& Root,const FQuat& Orie
     };
     for(int I=0;I<8;++I){
         int K=I%4;float Side=I<4?-1:1;auto& Leg=Feet[I];const float Scale=Scales[K];
-        FVector Socket=Sockets[K],Fan=Fans[K];Socket.Y*=Side;Fan.Y*=Side;
+        FVector Socket=Sockets[K],Fan=Spread[K];Socket.Y*=Side;Fan.Y*=Side;
         const FVector Hip=Center+Orientation.RotateVector(Socket);
         const FVector Reach=Orientation.RotateVector(Fan);
         const FVector Out=Reach.GetSafeNormal();

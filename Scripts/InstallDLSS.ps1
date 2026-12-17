@@ -22,7 +22,17 @@ try {
         $Dir = Join-Path $Source $Name
         if (Test-Path (Join-Path $Dir "$Name.uplugin")) { Copy-Item -LiteralPath $Dir -Destination $Plugins -Recurse }
     }
-    Write-Host "Vendor plugin copied. Enable DLSS in the editor if not auto-enabled. Run Setup.ps1 again."
+    $Project = Join-Path $Root "DeadAir.uproject"
+    $Json = Get-Content -LiteralPath $Project -Raw | ConvertFrom-Json
+    foreach ($Name in $Names) {
+        if (Test-Path (Join-Path (Join-Path $Plugins $Name) "$Name.uplugin")) {
+            $Existing = @($Json.Plugins | Where-Object Name -eq $Name)
+            if ($Existing.Count -eq 0) { $Json.Plugins = @($Json.Plugins) + @([PSCustomObject]@{Name=$Name;Enabled=$true;PlatformAllowList=@("Win64")}) }
+            else { $Existing | ForEach-Object { $_.Enabled = $true } }
+        }
+    }
+    [System.IO.File]::WriteAllText($Project, ($Json | ConvertTo-Json -Depth 20), [System.Text.UTF8Encoding]::new($false))
+    Write-Host "Vendor plugins copied and enabled locally. Run Setup.ps1 again. Do not commit local plugin-enable entries unless teammates also install the vendor ZIP."
 } finally {
     if (Test-Path $Tmp) { Remove-Item -LiteralPath $Tmp -Recurse -Force }
 }

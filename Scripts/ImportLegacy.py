@@ -65,6 +65,42 @@ def material(name, color, roughness, metal=0., texture=None, normal=None, emissi
     LIB.save_loaded_asset(mat)
     return mat
 
+def patina_material():
+    name = "M_Patina"
+    path = DEST+"/Materials/"+name
+    if LIB.does_asset_exist(path):
+        return LIB.load_asset(path)
+    mat = TOOLS.create_asset(name, DEST+"/Materials", unreal.Material, unreal.MaterialFactoryNew())
+    colors = MEL.create_material_expression(mat, unreal.MaterialExpressionVertexColor,-500,0)
+    uv = MEL.create_material_expression(mat, unreal.MaterialExpressionTextureCoordinate,-500,260)
+    rough = MEL.create_material_expression(mat, unreal.MaterialExpressionComponentMask,-300,240)
+    rough.set_editor_property("r",True)
+    rough.set_editor_property("g",False)
+    metal = MEL.create_material_expression(mat, unreal.MaterialExpressionComponentMask,-300,380)
+    metal.set_editor_property("r",False)
+    metal.set_editor_property("g",True)
+    MEL.connect_material_expressions(uv,"",rough,"Input")
+    MEL.connect_material_expressions(uv,"",metal,"Input")
+    sat = MEL.create_material_expression(mat,unreal.MaterialExpressionSaturate,-100,240)
+    MEL.connect_material_expressions(rough,"",sat,"Input")
+    MEL.connect_material_property(sat,"",unreal.MaterialProperty.MP_ROUGHNESS)
+    MEL.connect_material_property(metal,"",unreal.MaterialProperty.MP_METALLIC)
+    MEL.connect_material_property(colors,"RGB",unreal.MaterialProperty.MP_BASE_COLOR)
+    # Negative legacy roughness values encode emission intensity.
+    neg = MEL.create_material_expression(mat,unreal.MaterialExpressionMultiply,-100,500)
+    MEL.connect_material_expressions(rough,"",neg,"A")
+    neg.set_editor_property("const_b",-1.)
+    nonnegative = MEL.create_material_expression(mat,unreal.MaterialExpressionMax,80,500)
+    MEL.connect_material_expressions(neg,"",nonnegative,"A")
+    nonnegative.set_editor_property("const_b",0.)
+    glow = MEL.create_material_expression(mat,unreal.MaterialExpressionMultiply,260,500)
+    MEL.connect_material_expressions(colors,"RGB",glow,"A")
+    MEL.connect_material_expressions(nonnegative,"",glow,"B")
+    MEL.connect_material_property(glow,"",unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    MEL.recompile_material(mat)
+    LIB.save_loaded_asset(mat)
+    return mat
+
 def import_claws():
     # Port the deterministic eight staggered mono claw contacts from Godot.
     rng = random.Random(51629)
@@ -114,6 +150,14 @@ def main():
     material("M_Wall", (.12,.15,.16), .73, .55, textures["hull"], textures["hull_nr"])
     material("M_Metal", (.12,.15,.16), .65, .7)
     material("M_Coat", (.011,.009,.008), .92)
+    hair = material("M_CoatHair", (.035,.031,.028), .94)
+    hair.set_editor_property("two_sided",True)
+    MEL.recompile_material(hair)
+    LIB.save_loaded_asset(hair)
+    patina_material()
+    material("M_DeckWet", (.13,.15,.16), .30, .34, textures["plate"], textures["plate_nr"])
+    material("M_HullCold", (.12,.15,.16), .66, .18, textures["hull"], textures["hull_nr"])
+    material("M_HullWarm", (.12,.15,.16), .67, .18, textures["hull2"], textures["hull2_nr"])
     material("M_Eye", (.009,.008,.007), .07)
     material("M_Amber", (.9,.26,.035), .4, emission=5.)
     material("M_Green", (.05,.9,.4), .4, emission=5.)

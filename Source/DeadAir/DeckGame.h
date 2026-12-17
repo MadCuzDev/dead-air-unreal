@@ -14,6 +14,8 @@ class UMaterialInterface;
 class UPointLightComponent;
 class USoundAttenuation;
 class UAudioComponent;
+class UProceduralMeshComponent;
+class USceneComponent;
 
 USTRUCT()
 struct FDeckRelay {
@@ -66,6 +68,10 @@ public:
     UPROPERTY() TObjectPtr<UAudioComponent> Drone;
     UPROPERTY() TObjectPtr<UAudioComponent> RadioNoise;
     float StepClock=0, PulseClock=0, WhisperClock=14;
+    bool LocalReady=false;
+    UPROPERTY() TObjectPtr<UProceduralMeshComponent> Receiver;
+    UPROPERTY() TObjectPtr<UProceduralMeshComponent> CrewShell;
+    void InitLocal();
     void ToggleSettings();
     void ToggleReduced();
     void Capture();
@@ -121,11 +127,17 @@ private:
     UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> RelayMarkers;
     UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> Legs;
     UPROPERTY() TArray<TObjectPtr<UPointLightComponent>> Lights;
+    TArray<FLinearColor> OriginalLightColors;
+    TArray<float> LightPhase;
+    TArray<float> LightPower;
     UPROPERTY() TArray<TObjectPtr<AActor>> RelayActors;
     UPROPERTY() TObjectPtr<UMaterialInterface> Metal;
     UPROPERTY() TObjectPtr<UMaterialInterface> Coat;
     UPROPERTY() TObjectPtr<UMaterialInterface> Floor;
     UPROPERTY() TObjectPtr<UMaterialInterface> Wall;
+    UPROPERTY() TObjectPtr<UMaterialInterface> WallWarm;
+    UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> ListenerLimbs;
+    UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> Fans;
     UPROPERTY() TObjectPtr<UMaterialInterface> Eye;
     UPROPERTY() TObjectPtr<UMaterialInterface> Amber;
     UPROPERTY() TObjectPtr<UMaterialInterface> Green;

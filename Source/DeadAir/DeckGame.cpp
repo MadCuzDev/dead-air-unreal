@@ -14,6 +14,7 @@
 #include "Engine/World.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
+#include "Engine/GameUserSettings.h"
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
@@ -178,7 +179,7 @@ void ADeckCharacter::BeginPlay(){
 void ADeckCharacter::InitLocal(){
     if(LocalReady||!IsLocallyControlled()||GetNetMode()==NM_DedicatedServer)return;
     LocalReady=true;
-    if(IsLocallyControlled()&&GConfig){GConfig->GetInt(TEXT("DeadAir.Settings"),TEXT("Upscaler"),Upscaler,GGameUserSettingsIni);GConfig->GetBool(TEXT("DeadAir.Settings"),TEXT("ReducedFX"),ReducedFX,GGameUserSettingsIni);GConfig->GetFloat(TEXT("DeadAir.Settings"),TEXT("MouseSensitivity"),Sensitivity,GGameUserSettingsIni);Sensitivity=FMath::Clamp(Sensitivity,.01f,4.f);}
+    if(IsLocallyControlled()&&GConfig){GConfig->GetInt(TEXT("DeadAir.Settings"),TEXT("Upscaler"),Upscaler,GGameUserSettingsIni);GConfig->GetFloat(TEXT("DeadAir.Settings"),TEXT("Volume"),Volume,GGameUserSettingsIni);GConfig->GetFloat(TEXT("DeadAir.Settings"),TEXT("Brightness"),Brightness,GGameUserSettingsIni);Volume=FMath::Clamp(Volume,0.f,1.f);Brightness=FMath::Clamp(Brightness,.5f,2.f);GConfig->GetBool(TEXT("DeadAir.Settings"),TEXT("ReducedFX"),ReducedFX,GGameUserSettingsIni);GConfig->GetFloat(TEXT("DeadAir.Settings"),TEXT("MouseSensitivity"),Sensitivity,GGameUserSettingsIni);Sensitivity=FMath::Clamp(Sensitivity,.01f,4.f);}
     ApplyUpscaler();
     Receiver=Prop(this,TEXT("receiver"),FVector(45,27,-22),Mat(TEXT("M_Patina")),90,false,Camera.Get());
     if(Receiver){Receiver->SetRelativeScale3D(FVector(.667));Receiver->SetOnlyOwnerSee(true);Receiver->SetCastShadow(false);}
@@ -202,6 +203,7 @@ void ADeckCharacter::SetupPlayerInputComponent(UInputComponent* I){
     I->BindAction(TEXT("DeckMap"),IE_Pressed,this,&ADeckCharacter::MapOn);I->BindAction(TEXT("DeckMap"),IE_Released,this,&ADeckCharacter::MapOff);
     I->BindKey(EKeys::F1,IE_Pressed,this,&ADeckCharacter::RestartListener);I->BindKey(EKeys::F2,IE_Pressed,this,&ADeckCharacter::RestartWeaver);
     I->BindKey(EKeys::F3,IE_Pressed,this,&ADeckCharacter::NextDifficulty);
+    I->BindKey(EKeys::F11,IE_Pressed,this,&ADeckCharacter::Fullscreen);
     I->BindKey(EKeys::F9,IE_Pressed,this,&ADeckCharacter::CycleUpscaler);
     I->BindKey(EKeys::Escape,IE_Pressed,this,&ADeckCharacter::ToggleSettings);I->BindKey(EKeys::F8,IE_Pressed,this,&ADeckCharacter::ToggleReduced);
     I->BindKey(EKeys::F5,IE_Pressed,this,&ADeckCharacter::SensDown);I->BindKey(EKeys::F6,IE_Pressed,this,&ADeckCharacter::SensUp);I->BindKey(EKeys::F7,IE_Pressed,this,&ADeckCharacter::SensReset);
@@ -227,6 +229,10 @@ void ADeckCharacter::CycleUpscaler(){
     for(int I=1;I<=7;++I){int32 Next=(Upscaler+I)%7;if(DeadAirUpscale::Available(Next,Res)){Upscaler=Next;break;}}
     ApplyUpscaler();if(GConfig){GConfig->SetInt(TEXT("DeadAir.Settings"),TEXT("Upscaler"),Upscaler,GGameUserSettingsIni);GConfig->Flush(false,GGameUserSettingsIni);}
 }
+void ADeckCharacter::Fullscreen(){if(auto* U=UGameUserSettings::GetGameUserSettings()){U->SetFullscreenMode(U->GetFullscreenMode()==EWindowMode::Windowed?EWindowMode::WindowedFullscreen:EWindowMode::Windowed);U->ApplySettings(false);ApplyUpscaler();}}
+void ADeckCharacter::AdjustVolume(float D){Volume=FMath::Clamp(Volume+D,0.f,1.f);if(GConfig){GConfig->SetFloat(TEXT("DeadAir.Settings"),TEXT("Volume"),Volume,GGameUserSettingsIni);GConfig->Flush(false,GGameUserSettingsIni);}}
+void ADeckCharacter::AdjustBrightness(float D){Brightness=FMath::Clamp(Brightness+D,.5f,2.f);if(GConfig){GConfig->SetFloat(TEXT("DeadAir.Settings"),TEXT("Brightness"),Brightness,GGameUserSettingsIni);GConfig->Flush(false,GGameUserSettingsIni);}}
+void ADeckCharacter::ReturnTitle(){UGameplayStatics::OpenLevel(this,FName(TEXT("/Game/Maps/Station06")),true,TEXT("Title=1"));}
 void ADeckCharacter::ToggleSettings(){
     SettingsOpen=!SettingsOpen;WantsSprint=false;WantsFocus=false;Using=false;DialAxis=0;
 }
@@ -257,7 +263,7 @@ void ADeckCharacter::Tick(float Delta){
     if(IsLocallyControlled())InitLocal();
     if(IsLocallyControlled()){
         InputTimer-=Delta;
-        if(InputTimer<=0){if(HasAuthority())ApplyInput(WantsSprint,WantsFocus,WantsLamp,Using,DialAxis);else ServerInput(WantsSprint,WantsFocus,WantsLamp,Using,DialAxis);InputTimer=.05;}
+        if(InputTimer<=0){const bool Menu=SettingsOpen||(State(this)&&State(this)->FrontEnd);if(HasAuthority())ApplyInput(!Menu&&WantsSprint,!Menu&&WantsFocus,WantsLamp,!Menu&&Using,Menu?0:DialAxis);else ServerInput(!Menu&&WantsSprint,!Menu&&WantsFocus,WantsLamp,!Menu&&Using,Menu?0:DialAxis);InputTimer=.05;}
     }
     if(HasAuthority()){
         if(!IsLocallyControlled()&&GetWorld()->GetTimeSeconds()-LastCommand>.44){WantsSprint=false;WantsFocus=false;Using=false;DialAxis=0;}
@@ -271,23 +277,24 @@ void ADeckCharacter::Tick(float Delta){
     }
     const bool LocalFocus=IsLocallyControlled()?WantsFocus&&Power>0:Focus;
     const bool LocalSprint=IsLocallyControlled()?WantsSprint&&Energy>0:Sprint;
-    GetCharacterMovement()->MaxWalkSpeed=(Down||Using||(State(this)&&(State(this)->Result||State(this)->FrontEnd)))?0:(LocalFocus?200:(LocalSprint?560:325));
+    GetCharacterMovement()->MaxWalkSpeed=(Down||Using||SettingsOpen||(State(this)&&(State(this)->Result||State(this)->FrontEnd)))?0:(LocalFocus?200:(LocalSprint?560:325));
     Torch->SetVisibility(!Down&&(Lamp||Focus));
     Torch->SetOuterConeAngle(Focus?17:36);Torch->SetIntensity(Focus?30000:16000);
     if(IsLocallyControlled()){
         auto* S=State(this);
         const float T=GetWorld()->GetTimeSeconds();
+        Camera->PostProcessSettings.bOverride_AutoExposureBias=true;Camera->PostProcessSettings.AutoExposureBias=FMath::Log2(Brightness);
         const bool Moving=GetVelocity().SizeSquared2D()>100&&!Down&&!SettingsOpen;
         Camera->SetRelativeLocation(FVector(0,0,Down?-41:75+(ReducedFX?0:Moving?FMath::Sin(T*(Sprint?13:9))*3.4:0)));
         StepClock-=Delta;PulseClock-=Delta;WhisperClock-=Delta;
-        if(Drone&&!Drone->IsPlaying())Drone->Play();
-        if(RadioNoise){if(!RadioNoise->IsPlaying())RadioNoise->Play();float V=.001f;if(S&&!S->FrontEnd&&!S->Result){if(S->Awake)V=.35f*FMath::Clamp(1.f-float(FVector::Dist2D(GetActorLocation(),S->Beast))/2300.f,0.f,1.f);if(Tuning>=0)V=.22f;}RadioNoise->SetVolumeMultiplier(V);}
+        if(Drone){if(!Drone->IsPlaying())Drone->Play();Drone->SetVolumeMultiplier(.22f*Volume);}
+        if(RadioNoise){if(!RadioNoise->IsPlaying())RadioNoise->Play();float V=.001f;if(S&&!S->FrontEnd&&!S->Result){if(S->Awake)V=.35f*FMath::Clamp(1.f-float(FVector::Dist2D(GetActorLocation(),S->Beast))/2300.f,0.f,1.f);if(Tuning>=0)V=.22f;}RadioNoise->SetVolumeMultiplier(V*Volume);}
         if(Receiver){Receiver->SetVisibility(!Down&&(!S||!S->FrontEnd));Receiver->SetRelativeLocation(FVector(45,27,-22+(Moving&&!ReducedFX?FMath::Sin(T*9)*.6:0)-(Sprint?5:0)));}
         if(WhisperClock<=0&&S&&!S->FrontEnd&&!S->Result){Cue(GetWorld(),TEXT("whisper"),GetActorLocation()+FRotator(0,FMath::FRandRange(0,360),0).Vector()*300);WhisperClock=FMath::FRandRange(17,38);}
-        if(Moving&&StepClock<=0){if(auto* Sound=LoadObject<USoundBase>(nullptr,TEXT("/Game/DeadAirImported/Audio/step.step")))UGameplayStatics::PlaySound2D(this,Sound,Sprint?.32:.16,FMath::FRandRange(.86,1.13));StepClock=Sprint?.275:.449;}
+        if(Moving&&StepClock<=0){if(auto* Sound=LoadObject<USoundBase>(nullptr,TEXT("/Game/DeadAirImported/Audio/step.step")))UGameplayStatics::PlaySound2D(this,Sound,(Sprint?.32:.16)*Volume,FMath::FRandRange(.86,1.13));StepClock=Sprint?.275:.449;}
         if(S&&S->Awake&&!S->Result){
             float Dist=FVector::Dist2D(GetActorLocation(),S->Beast);
-            if(Dist<1600&&PulseClock<=0){if(auto* Sound=LoadObject<USoundBase>(nullptr,TEXT("/Game/DeadAirImported/Audio/pulse.pulse")))UGameplayStatics::PlaySound2D(this,Sound,.5f*(1-Dist/1800));PulseClock=.45+Dist*.00045;}
+            if(Dist<1600&&PulseClock<=0){if(auto* Sound=LoadObject<USoundBase>(nullptr,TEXT("/Game/DeadAirImported/Audio/pulse.pulse")))UGameplayStatics::PlaySound2D(this,Sound,.5f*(1-Dist/1800)*Volume);PulseClock=.45+Dist*.00045;}
         }
     }else Camera->SetRelativeLocation(FVector(0,0,Down?-41:75));
     Camera->SetFieldOfView(FMath::FInterpTo(Camera->FieldOfView,Sprint?97.f:90.f,Delta,6));
@@ -520,7 +527,7 @@ void ADeckState::Tick(float Delta){
             }
             for(auto* P:Players)if(P->Down&&!Reviving.Contains(P))P->Revive=0;
             if(Active.IsEmpty()){Result=-1;Notice=TEXT("SIGNAL LOST");}
-            else if(Cleared==3&&Inside==Players.Num()){Result=1;Notice=TEXT("SHIFT COMPLETE");}
+            else if(Cleared==3&&Inside==Players.Num()&&Active.Num()==Players.Num()){Result=1;Notice=TEXT("SHIFT COMPLETE");}
             else if(Awake)Hunt(Delta,Active);
             else if(Cleared||Time>Deck::Difficulties[Difficulty].Wake){Awake=true;Notice=TEXT("MOVEMENT DETECTED / HOLD RMB TO PIN IT");}
         }
@@ -611,7 +618,7 @@ void ADeckHUD::DrawHUD(){
     Super::DrawHUD();
     auto* P=Cast<ADeckCharacter>(GetOwningPawn());auto* S=State(this);if(!Canvas||!P||!S)return;
     if(S->FrontEnd||S->Result){DrawFrontEnd(P,S);return;}
-    if(LastScreen!=-1){if(auto* PC=GetOwningPlayerController()){PC->bShowMouseCursor=false;PC->SetInputMode(FInputModeGameOnly());}LastScreen=-1;}
+    if(LastScreen!=-1&&!P->SettingsOpen){if(auto* PC=GetOwningPlayerController()){PC->bShowMouseCursor=false;PC->SetInputMode(FInputModeGameOnly());}LastScreen=-1;}
     FLinearColor Pale(.65,.9,.93),Orange(1,.45,.1);
     DrawText(TEXT("DEAD AIR  /  STATION 06"),Pale,28,22,nullptr,1.5);
     const TCHAR* Levels[]={TEXT("EASY"),TEXT("MEDIUM"),TEXT("HARD"),TEXT("NIGHTMARE")};
@@ -624,12 +631,23 @@ void ADeckHUD::DrawHUD(){
     const float CX=Canvas->SizeX*.5f,CY=Canvas->SizeY*.5f;
     DrawRect(Pale,CX-2,CY-2,4,4);
     if(P->SettingsOpen){
+        if(LastScreen!=4){LastScreen=4;if(auto* PC=GetOwningPlayerController()){PC->bShowMouseCursor=true;FInputModeGameAndUI Mode;Mode.SetHideCursorDuringCapture(false);PC->SetInputMode(Mode);}}
         DrawRect(FLinearColor(.008,.02,.025,.97),CX-270,CY-160,540,320);
         DrawText(TEXT("SETTINGS  /  ESC TO RESUME"),Pale,CX-235,CY-130,nullptr,1.4);
         DrawText(FString::Printf(TEXT("Mouse sensitivity: %d%%  [F5 - / F6 + / F7 reset]"),FMath::RoundToInt(P->Sensitivity*100)),Pale,CX-235,CY-70);
         DrawText(FString::Printf(TEXT("Reduced FX: %s  [F8]"),P->ReducedFX?TEXT("ON"):TEXT("OFF")),Pale,CX-235,CY-25);
         DrawText(FString::Printf(TEXT("Upscaling: %s  [F9]"),*P->UpscalerLabel),Pale,CX-235,CY+20);
-        DrawText(TEXT("Co-op simulation continues while settings are open."),Orange,CX-235,CY+90);
+        DrawText(FString::Printf(TEXT("Volume %d%%   /   Brightness %d%%"),FMath::RoundToInt(P->Volume*100),FMath::RoundToInt(P->Brightness*100)),Pale,CX-235,CY+52);
+        if(auto* PC=GetOwningPlayerController()){
+            float MX=0,MY=0;PC->GetMousePosition(MX,MY);bool Click=PC->WasInputKeyJustPressed(EKeys::LeftMouseButton);
+            auto B=[&](const TCHAR* T,float X,float Y,float W){bool Hover=MX>=X&&MX<X+W&&MY>=Y&&MY<Y+28;DrawRect(Hover?FLinearColor(.12,.27,.32):FLinearColor(.035,.09,.11),X,Y,W,28);DrawText(T,Pale,X+7,Y+5);return Click&&Hover;};
+            if(B(TEXT("VOL -"),CX-235,CY+82,83))P->AdjustVolume(-.1);
+            if(B(TEXT("VOL +"),CX-145,CY+82,83))P->AdjustVolume(.1);
+            if(B(TEXT("LIGHT -"),CX-55,CY+82,90))P->AdjustBrightness(-.1);
+            if(B(TEXT("LIGHT +"),CX+43,CY+82,90))P->AdjustBrightness(.1);
+            if(B(TEXT("TITLE"),CX+145,CY+82,90))P->ReturnTitle();
+        }
+        DrawText(GetNetMode()==NM_Standalone?TEXT("Solo shift paused."):TEXT("Co-op simulation continues."),Orange,CX-235,CY+125);
         return;
     }
     if(P->Down)DrawText(FString::Printf(TEXT("SIGNAL LOST  /  REVIVE %d%%"),FMath::RoundToInt(P->Revive*100)),Orange,CX-130,CY+40);
@@ -724,7 +742,8 @@ bool ADeckState::MoveOnSurface(float Delta,ADeckCharacter* Target,float Closest,
 }
 void ADeckState::SpatialCue(const TCHAR* Name,FVector Position,float Volume,float Pitch){
     const FString Path=FString::Printf(TEXT("/Game/DeadAirImported/Audio/%s.%s"),Name,Name);
-    if(auto* Sound=LoadObject<USoundBase>(nullptr,*Path))UGameplayStatics::PlaySoundAtLocation(this,Sound,Position,Volume,Pitch,0,SpatialAudio.Get());
+    auto* PC=GetWorld()->GetFirstPlayerController();auto* Local=PC?Cast<ADeckCharacter>(PC->GetPawn()):nullptr;
+    if(auto* Sound=LoadObject<USoundBase>(nullptr,*Path))UGameplayStatics::PlaySoundAtLocation(this,Sound,Position,Volume*(Local?Local->Volume:1.f),Pitch,0,SpatialAudio.Get());
 }
 void ADeckState::AnimateWeaver(float Delta,const FVector& Root,const FQuat& Orientation,bool Reset){
     if(Legs.Num()!=48)return;

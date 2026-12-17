@@ -1,21 +1,33 @@
-# Conversion checklist
+# Conversion and validation checklist
 
-Source pinned to 80e1a8a9c5bfd09eb504b596903838e2dcb300a3. This is a source-level prototype, not a feature-complete conversion.
+Legacy revision: 80e1a8a9c5bfd09eb504b596903838e2dcb300a3. Prior UE baseline verified locally at 9da1daa; no engine is available to this editing environment. All later changes below are source-level implementations awaiting compilation and runtime validation.
 
-| System | Initial port |
+| System | Status |
 |---|---|
-| Fixed deck and randomized relay sites | Implemented in C++ |
-| Tuning targets, progress, extraction | Implemented; needs parity tests |
-| First-person, sprint, flashlight, focus, sensitivity | Implemented; needs engine validation |
-| Difficulty table and solo recall | Implemented; Weaver leap tuning retained for future parity |
-| Native listen-server replication | Implemented; untested (no Godot interoperability) |
-| Downed operators, revive, ping | Implemented; untested |
-| Original architecture/Listener asset loading | Original meshdata loader and texture importer; visual parity untested |
-| Weaver | Prototype eight articulated legs and body; not the original solver |
-| Full wall/ceiling traversal, ambush, foot contacts | Outstanding |
-| Original screen/CRT/steam shaders, HUD and lobby | Outstanding |
-| Exact footsteps, radio static, reduced effects, full settings | Outstanding |
-| Vendor upscaling | Outstanding |
-| Compile, editor run, standalone, shipping, 2–4 player soak | Outstanding |
+| 17x17 deck, randomized relay sites, collision, route search | Implemented; rule automation added |
+| Relay tuning, extraction, downed operators, revival, ping | Implemented; needs parity tests |
+| First-person movement, sensitivity, lamp, focus, sprint | Implemented; settings expanded |
+| Difficulty table and solo recall | Implemented |
+| Listener | Original body parts and procedural stride restored |
+| Weaver pursuit | Wall approach/traverse, ceiling pursuit, ambush/drop and floor rush source ported |
+| Weaver visuals | Eight world-space feet, six links each, traces against walls and prop triangles, matte body, batched coat hairs, non-emissive glossy eyes |
+| Weaver spatial footfalls | Eight generated mono taps; local spatial playback and surface pitch |
+| Station dressing | Original props, texture imports, vertex colors, fan rotation, fixture lighting, alarm lights |
+| Audio | Receiver static, drone, heartbeat, whispers, footstep and basic events; mix not exact |
+| Title, lobby, end and settings | Functional native Canvas source; original UI styling and network-failure flow not fully matched |
+| Listen server | Implemented; requires two- to four-player validation |
+| DLSS | Optional vendor adapter and installer; SDK and hardware tests outstanding |
+| FSR, XeSS, frame generation, Reflex | Not yet implemented |
+| Exact Weaver geometry, leg taper and individual leg hairs | Approximate body/48 cylinder links; original exact mesh generator not ported |
+| CRT, steam, screen effects, complete reduced FX parity | Outstanding |
+| Native static mesh/Nanite import | Outstanding; procedural geometry currently used |
+| Build, render, packaging, multiplayer tests for latest changes | Outstanding |
 
-Next validation: run Setup.ps1 on Windows, inspect Unreal Build Tool/UHT diagnostics, verify the 17×17 map and colliders, relay sites, AI grid route, all difficulty levels, and one solo win/loss. Then test two clients, reconnect, late joins, revival and host disconnect. Compare the original qa tests against UE automation coverage. The original procedural leg solver in Legacy/game/weaver_leg.gd and footholds.gd should be ported before declaring parity.
+## Acceptance checklist
+
+1. Build current main with UE 5.8.4 and run Setup.ps1 again; fix any UHT, compiler and Python import issues first.
+2. Run Scripts/Test.ps1 and inspect Automation log. Run the original gameplay control list in Legacy/PLAY.txt, checking both monsters at each difficulty.
+3. Verify the Weaver pins correctly overhead, reaches walls without crossing them, lands on the floor before capture, and has no repeated audio during pinning. Compare against Legacy/qa/surfaces.gd, legs.gd, coat.gd and footfalls.gd.
+4. Test two clients, late join during a shift, revive, four-player cap, host departure, relay synchronization and exit conditions. Verify direct IP join from title.
+5. Compare graphics on RTX hardware; measure frame time and VRAM with and without DLSS and validate temporal motion vectors around the legs, fog and HUD.
+6. Package a Windows Shipping build, confirm assets stage correctly, and include Legacy/game/CREDITS.txt plus applicable font/engine/vendor notices. A successful editor launch alone does not establish release readiness.

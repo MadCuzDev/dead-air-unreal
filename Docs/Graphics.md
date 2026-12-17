@@ -1,16 +1,15 @@
 # Rendering and upscaling
 
-UE 5.8 is the selected target for the vendor plugin ecosystem. The project is configured for DX12, SM6, Lumen GI/reflections, virtual shadow maps, and TSR. The native baseline does not require third-party DLLs.
+UE 5.8 with DX12/SM6, Lumen GI and reflections, virtual shadow maps, volumetric fog and TSR. Dynamic lighting restores station fixtures, flicker, red alert state and detailed legacy props. Runtime procedural meshes preserve the legacy vertex data and do not use Nanite. Native mesh conversion and profiling remain outstanding.
 
-## DLSS first
+## DLSS
 
-1. Download NVIDIA's Unreal plugin matching the installed engine from https://developer.nvidia.com/rtx/dlss.
-2. Extract the actual plugin directories into this project's Plugins/ folder, observing NVIDIA's distribution terms.
-3. In the editor enable the appropriate DLSS/Streamline plugins (the exact modules depend on the vendor release); restart and check plugin load logs.
-4. Verify Super Resolution and DLAA via the vendor's provided settings or Blueprint/C++ API, check hardware support, then integrate the supported modes into a dedicated graphics menu. Keep TSR as a fallback. Test Reflex and frame generation separately after baseline performance is measured.
-5. Test standalone and a shipping build on an RTX GPU; make sure UI, volumetric fog, moving legs and shadows are stable and motion vectors are correct.
+The project now includes an optional C++ vendor adapter in Upscaling.cpp. It is disabled at build time unless Plugins/DLSS/DLSS.uplugin is installed on Win64. Use NVIDIA's matching UE 5.8 archive from https://developer.nvidia.com/rtx/dlss or its plugin archive. Scripts/InstallDLSS.ps1 accepts a local ZIP, enables the copied plugins locally and never commits binaries. Rebuild and re-import using Setup.ps1.
 
-FSR: https://gpuopen.com/unreal-engine/
-XeSS: https://www.intel.com/content/www/us/en/developer/articles/technical/xess-plugin-for-unreal-engine.html
+The adapter queries hardware and mode support, enables/disables DLSS using the DLSS library and sets the vendor-reported screen percentage. Native TSR (100%) and quality TSR (66.7%) remain usable without the SDK. The F9/title/settings controls share the persistent selection. DLAA, quality, balanced, performance and ultra performance are offered only if reported supported. The optional vendor build path needs verification against the actual package and RTX hardware. Frame generation, Reflex, ray reconstruction, FSR and XeSS are not integrated.
 
-Use matching engine versions and never enable more than one temporal upscaler simultaneously. No proprietary plugin or SDK is redistributed here; vendor features are **not implemented or verified** by the initial port. The procedural meshes are conventional geometry, not Nanite. Convert the larger assets to native static meshes with Nanite when the asset pipeline is validated. Hardware ray tracing is compiled in; Lumen's software path remains an option. Avoid benchmarking PIE alone.
+For FSR and XeSS later use the matching official vendor plugins: https://gpuopen.com/unreal-engine/ and https://www.intel.com/content/www/us/en/developer/articles/technical/xess-plugin-for-unreal-engine.html. Never enable two temporal upscalers simultaneously. Test standalone and shipping rather than PIE only.
+
+## Visual parity
+
+The original Godot shaders use world-space patina masks, packed material channels, fake wet reflections, CRT waves, steam, grain and lens distortion. The UE port now uses vertex colors, approximate roughness/metal/emission, deck/hull textures, matte coat and glossy eyes, but is not pixel-identical. Replace runtime mesh sections with native static assets and test Nanite/Lumen once the visual baseline is verified.

@@ -61,6 +61,12 @@ public:
     float Sensitivity=1;
     bool ReducedFX=false;
     bool SettingsOpen=false;
+    float Volume=.7f;
+    float Brightness=1.f;
+    void AdjustVolume(float Delta);
+    void AdjustBrightness(float Delta);
+    void Fullscreen();
+    void ReturnTitle();
     int32 Upscaler=0;
     FString UpscalerLabel;
     void CycleUpscaler();

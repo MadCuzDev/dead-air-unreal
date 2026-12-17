@@ -1,35 +1,46 @@
 # Dead Air — Unreal port
 
-An independent Unreal Engine 5.8 C++ port of [Dead Air Remastered](https://github.com/MadCuzDev/dead-air-remastered). The Godot project remains unchanged. The **Legacy** submodule pins the exact original revision, including mesh sources, textures, audio, credits and tests.
+Independent Unreal Engine 5.8 C++ remake of [Dead Air Remastered](https://github.com/MadCuzDev/dead-air-remastered). The original is unchanged; the Legacy submodule pins its exact source and assets.
 
 ## Status
 
-First source-level vertical slice, not a finished conversion. The original 17×17 deck and relay locations, flashlight/focus, sprint, radio tuning, extraction, revive, difficulty settings, Listener pursuit and a prototype Weaver are implemented in native C++. Unreal listen-server replication is used instead of Godot ENet; the two versions cannot connect. Menus, full Weaver surface locomotion/foot planting, detailed character animation, all original effects, network parity, and vendor upscalers remain to be ported. This revision has not been compiled or played in Unreal.
+The first native slice was compiled and launched locally on UE 5.8.4 at commit 9da1daa. The later source changes restore the title/lobby, multiplayer round options, Weaver surface movement and 48-link gait, spatial claw contacts, original props and vertex materials, first-person receiver, Listener animation, audio and settings. **The later changes have not been built or run in Unreal yet.** See [migration checklist](Docs/Migration.md) for outstanding parity and test requirements.
 
 ## Windows setup
 
-Install Unreal Engine **5.8**, Visual Studio with Desktop development with C++ and Game development with C++, and a supported Windows SDK. From a clone of this repository run:
+Install UE 5.8 (5.8.4 was used for the first successful build), Visual Studio C++ game development tools, Windows SDK and the .NET Framework Developer Pack 4.8.1 if UBT reports missing NetFxSDK.
+
+Close the game and editor before rebuilding. From the repository root:
 
 ```powershell
+git pull --ff-only
 git submodule update --init --recursive
-powershell -ExecutionPolicy Bypass -File .\Scripts\Setup.ps1 -EngineRoot "C:\Program Files\Epic Games\UE_5.8"
+powershell -ExecutionPolicy Bypass -File .\Scripts\Setup.ps1 -EngineRoot "$env:USERPROFILE\Epic Games\UE_5.8" -NoLaunch
+.\Scripts\Play.cmd
 ```
 
-The script copies the pinned mesh sources into the project, builds the editor target, imports textures and sounds, creates the station map and opens Unreal Editor. It does not download proprietary vendor plugins. For subsequent editor sessions, open DeadAir.uproject. Play in editor or launch a standalone game using the generated Station06 map. No hand-built Blueprint is needed to run the slice.
+Use the actual engine directory if the launcher installed elsewhere. Setup copies the original mesh data, builds the editor module, imports assets (including synthesized claw sounds), and creates the map. Play.cmd with no arguments opens the title screen; Play.cmd Weaver 2 opens a hard Weaver listen-server shift directly. Play.cmd /editor opens the editor; Play.cmd /join 127.0.0.1:27606 connects directly.
 
 ## Controls
 
-WASD movement, mouse look, Shift sprint, F flashlight, RMB focus/pin, hold E near a relay and A/D to tune or hold E near a downed teammate, Q ping, Tab deck map. F5–F8 change local mouse sensitivity (see HUD). F1 restarts as Listener, F2 restarts as Weaver, F3 cycles difficulty on the server. The HUD currently serves as the development interface rather than the original main menu.
+WASD / mouse, Shift sprint, F flashlight, RMB focus/pin, E hold near relay + A/D tune or hold E near downed teammate, Q ping, Tab map. Esc opens settings; F5/F6/F7 change/reset sensitivity, F8 reduced FX, F9 upscaling, F11 fullscreen. Use the title screen to choose monster and difficulty, start solo, host a lobby, or enter a host address and join. The lobby host starts the shift. F1/F2/F3 remain direct-development round shortcuts.
 
-To test co-op, use PIE with two players in listen server mode. In standalone, open the Unreal console (~) and execute:
+For multiplayer use matching commits and builds. The host listens on UDP 27606. Unreal and the old Godot edition are not wire-compatible. Direct IP only; no matchmaking, voice or external backend.
+
+## DLSS
+
+The optional Win64 adapter builds against the official NVIDIA DLSS plugin when present in Plugins/DLSS. Download the matching UE 5.8 archive from NVIDIA, then run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\Scripts\InstallDLSS.ps1 -Archive "C:\path\to\official-UE5.8-DLSS.zip"
 ```
-open /Game/Maps/Station06?listen?Monster=Weaver?Difficulty=1
-open 127.0.0.1:27606
+
+Re-run Setup.ps1. The installer copies vendor plugin directories and enables them in the local uproject. Do not commit licensed plugin binaries or local plugin-enable entries. With the plugin and compatible hardware, F9 cycles supported DLAA/DLSS modes as well as TSR. Without the plugin, it only offers TSR. The optional adapter has not been compiled with the vendor package yet. See [graphics notes](Docs/Graphics.md).
+
+## Tests
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\Scripts\Test.ps1 -EngineRoot "$env:USERPROFILE\Epic Games\UE_5.8"
 ```
-The first command is for the host and the second for the client. Port 27606 is configured. Only use trusted peers. Late-join replication is intended but not verified.
 
-## Graphics
-
-DX12, Lumen, virtual shadow maps, TSR, volumetric fog and dynamic lighting are configured. Original procedural mesh data is loaded at runtime with a documented axis conversion and fallback shapes. These meshes are not Nanite meshes. The editor import script creates PBR deck materials and a matte monster material, plus imported sounds. See [graphics notes](Docs/Graphics.md) for DLSS, FSR and XeSS integration and [migration checklist](Docs/Migration.md) for parity gaps.
-
-Original source revision: 80e1a8a9c5bfd09eb504b596903838e2dcb300a3. Original credits and third-party licenses live in Legacy/game.
+Test both monsters, all four difficulties, two clients, late joins, revive, all relay sites, exit and loss. See the legacy QA sources for detailed baseline behavior. Original credits and licenses are in Legacy/game.

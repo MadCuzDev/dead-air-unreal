@@ -6,6 +6,8 @@ import struct
 import tempfile
 import wave
 import shutil
+import json
+import hashlib
 import unreal
 
 ROOT = os.path.abspath(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir()))
@@ -136,7 +138,77 @@ def import_claws():
                 wav.writeframes(data)
             import_asset(path,DEST+"/Audio",name)
 
+def verify_models():
+    with open(os.path.join(ROOT,"Scripts","ModelManifest.json"),encoding="utf-8") as f:
+        manifest=json.load(f)
+    raw=os.path.join(ROOT,"Content","LegacyRaw","models")
+    for entry in manifest["original"]:
+        with open(os.path.join(raw,entry["name"]),"rb") as f: data=f.read()
+        sha=hashlib.sha1(("blob %d\\0"%len(data)).encode("ascii")+data).hexdigest()
+        if len(data)!=entry["bytes"] or sha!=entry["git_blob"]:
+            raise RuntimeError("Model differs from the pinned original: "+entry["name"])
+    for name in [e["name"] for e in manifest["original"]]+manifest["generated"]:
+        with open(os.path.join(raw,name),"rb") as f: data=f.read()
+        if len(data)<8: raise RuntimeError("Missing mesh header: "+name)
+        v,i=struct.unpack_from("<II",data)
+        if not v or not i or i%3 or len(data)!=8+48*v+4*i:
+            raise RuntimeError("Malformed mesh: "+name)
+        if max(x[0] for x in struct.iter_unpack("<I",data[8+48*v:]))>=v:
+            raise RuntimeError("Invalid triangle index: "+name)
+    unreal.log("Dead Air: 27 exact source meshes and 10 generated Weaver meshes validated.")
+
+def original_patina():
+    # Legacy UV encodes roughness/emission and metalness, not texture coords.
+    name="M_LegacyPatina"
+    path=DEST+"/Materials/"+name
+    if LIB.does_asset_exist(path): return LIB.load_asset(path)
+    mat=TOOLS.create_asset(name,DEST+"/Materials",unreal.Material,unreal.MaterialFactoryNew())
+    vc=MEL.create_material_expression(mat,unreal.MaterialExpressionVertexColor,-600,0)
+    power=MEL.create_material_expression(mat,unreal.MaterialExpressionPower,-350,0)
+    power.set_editor_property("const_exponent",2.2)
+    MEL.connect_material_expressions(vc,"RGB",power,"Base")
+    MEL.connect_material_property(power,"",unreal.MaterialProperty.MP_BASE_COLOR)
+    uv=MEL.create_material_expression(mat,unreal.MaterialExpressionTextureCoordinate,-600,220)
+    for key,prop in (("r",unreal.MaterialProperty.MP_ROUGHNESS),("g",unreal.MaterialProperty.MP_METALLIC)):
+        mask=MEL.create_material_expression(mat,unreal.MaterialExpressionComponentMask,-350,220 if key=="r" else 350)
+        mask.set_editor_property("r",key=="r");mask.set_editor_property("g",key=="g")
+        MEL.connect_material_expressions(uv,"",mask,"Input")
+        sat=MEL.create_material_expression(mat,unreal.MaterialExpressionSaturate,-100,220 if key=="r" else 350)
+        MEL.connect_material_expressions(mask,"",sat,"Input")
+        MEL.connect_material_property(sat,"",prop)
+        if key=="r":
+            neg=MEL.create_material_expression(mat,unreal.MaterialExpressionMultiply,-150,500)
+            neg.set_editor_property("const_b",-1.)
+            MEL.connect_material_expressions(mask,"",neg,"A")
+            mx=MEL.create_material_expression(mat,unreal.MaterialExpressionMax,50,500)
+            mx.set_editor_property("const_b",0.)
+            MEL.connect_material_expressions(neg,"",mx,"A")
+            glow=MEL.create_material_expression(mat,unreal.MaterialExpressionMultiply,250,500)
+            MEL.connect_material_expressions(power,"",glow,"A")
+            MEL.connect_material_expressions(mx,"",glow,"B")
+            MEL.connect_material_property(glow,"",unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    MEL.recompile_material(mat);LIB.save_loaded_asset(mat)
+    return mat
+
+def original_weaver_materials():
+    name="M_WeaverOriginalCoat"
+    path=DEST+"/Materials/"+name
+    if not LIB.does_asset_exist(path):
+        mat=TOOLS.create_asset(name,DEST+"/Materials",unreal.Material,unreal.MaterialFactoryNew())
+        mat.set_editor_property("two_sided",True)
+        vc=MEL.create_material_expression(mat,unreal.MaterialExpressionVertexColor,-300,0)
+        MEL.connect_material_property(vc,"RGB",unreal.MaterialProperty.MP_BASE_COLOR)
+        scalar(mat,.94,unreal.MaterialProperty.MP_ROUGHNESS,-200,200)
+        scalar(mat,.09,unreal.MaterialProperty.MP_SPECULAR,-200,300)
+        scalar(mat,0.,unreal.MaterialProperty.MP_METALLIC,-200,400)
+        MEL.recompile_material(mat);LIB.save_loaded_asset(mat)
+    eye=material("M_WeaverOriginalEye",(.002,.003,.004),.148,0.)
+    if eye:
+        scalar(eye,.76,unreal.MaterialProperty.MP_SPECULAR,-200,600)
+        MEL.recompile_material(eye);LIB.save_loaded_asset(eye)
+
 def main():
+    verify_models()
     # Keep the original SIL-licensed UI typefaces as staged runtime font data.
     fonts = os.path.join(ROOT,"Content","LegacyRaw","fonts")
     os.makedirs(fonts,exist_ok=True)
@@ -161,6 +233,8 @@ def main():
     MEL.recompile_material(hair)
     LIB.save_loaded_asset(hair)
     patina_material()
+    original_patina()
+    original_weaver_materials()
     material("M_DeckWet", (.13,.15,.16), .30, .34, textures["plate"], textures["plate_nr"])
     material("M_HullCold", (.12,.15,.16), .66, .18, textures["hull"], textures["hull_nr"])
     material("M_HullWarm", (.12,.15,.16), .67, .18, textures["hull2"], textures["hull2_nr"])

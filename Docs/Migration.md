@@ -18,10 +18,14 @@ Legacy revision: 80e1a8a9c5bfd09eb504b596903838e2dcb300a3. The handover reports 
 | Listen server | Implemented; requires two- to four-player validation |
 | DLSS | Optional vendor adapter and installer; SDK and hardware tests outstanding |
 | FSR, XeSS, frame generation, Reflex | Not yet implemented |
-| Exact Weaver geometry, leg taper and individual leg hairs | Approximate body/48 cylinder links; original exact mesh generator not ported |
+| Exact Weaver geometry, leg taper and individual leg hairs | Original generator exported directly (body, two jaws, cornea, six link types incl. hair); imported topology and transforms need local verification |
 | CRT, steam, screen effects, complete reduced FX parity | Outstanding |
 | Native static mesh/Nanite import | Outstanding; procedural geometry currently used |
 | Build, render, packaging, multiplayer tests for latest changes | Outstanding |
+
+## Model audit
+
+All 27 original binary model files are pinned by Git blob ID in Scripts/ModelManifest.json. PrepareModels.ps1 copies them byte-for-byte, including bootl and bootr (previously unused). The original Godot generator emits 10 additional mesh files into LegacyRaw/models. Unreal's runtime uses those meshes with no substitute primitives for the monsters. Geometry is source-derived; material appearance, rendering, world dressing and animation remain subject to comparison.
 
 ## Acceptance checklist
 

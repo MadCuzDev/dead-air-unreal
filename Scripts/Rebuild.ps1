@@ -97,11 +97,17 @@ if ($DllItem) { Write-Host ("         compiled module: {0}" -f (Describe $DllIte
 $AssetNewest = Get-Newest -Paths @($Map, $Imported, $Raw)
 $ModelNewest = Get-Newest -Paths @($Models)
 $ImportItem  = Get-Item -LiteralPath $Import
-$NeedImport  = $false
-$AssetWhy    = ''
+$NeedImport  = $Force.IsPresent
+$AssetWhy    = if ($Force.IsPresent) { 'refresh forced' } else { '' }
+$Manifest = Get-Content (Join-Path $PSScriptRoot 'ModelManifest.json') -Raw | ConvertFrom-Json
+$MissingModels = @( (@($Manifest.original | ForEach-Object {$_.name}) + @($Manifest.generated)) | Where-Object { !(Test-Path (Join-Path $Raw "models/$_")) })
+$MeshInputs = Get-Newest -Paths @((Join-Path $PSScriptRoot 'ExportWeaver.gd'),(Join-Path $PSScriptRoot 'PrepareModels.ps1'),(Join-Path $PSScriptRoot 'ModelManifest.json'),(Join-Path $Root 'Legacy/game/weaver.gd'),(Join-Path $Root 'Legacy/game/weaver_leg.gd'))
+$MeshStamp = Get-Newest -Paths @((Join-Path $Raw 'models/weaver-source.sha256'))
 $MissingFonts = @('DMMono_400Regular.ttf','BarlowCondensed_700Bold.ttf','BebasNeue_400Regular.ttf' | Where-Object { -not (Test-Path (Join-Path $Raw "fonts/$_")) })
 if (-not (Test-Path -LiteralPath $Map)) {
     $NeedImport = $true; $AssetWhy = 'Station06 map missing'
+} elseif ($MissingModels.Count -gt 0 -or !$MeshStamp -or ($MeshInputs -and $MeshInputs.LastWriteTime -gt $MeshStamp.LastWriteTime)) {
+    $NeedImport = $true; $AssetWhy = 'original model export/copy missing or stale'
 } elseif ($MissingFonts.Count -gt 0) {
     $NeedImport = $true; $AssetWhy = 'legacy menu fonts missing'
 } elseif (-not $AssetNewest) {
@@ -124,7 +130,7 @@ if ($CheckOnly.IsPresent) {
 # A running game or editor keeps the module mapped, so the linker cannot replace
 # it. Say so plainly instead of letting the build die in a link error.
 $Holders = @(Get-Process -Name UnrealEditor,UnrealEditor-Cmd -ErrorAction SilentlyContinue)
-if ($NeedBuild -and $Holders.Count -gt 0) {
+if (($NeedBuild -or ($NeedImport -and !$NoImport.IsPresent)) -and $Holders.Count -gt 0) {
     $Pids = ($Holders | ForEach-Object { $_.Id }) -join ', '
     Write-Host "build    : BLOCKED - UnrealEditor is running (pid $Pids) and holds UnrealEditor-DeadAir.dll open."
     Write-Host "           Close that window and run this again, or launch with /nobuild to start the stale build as-is."
@@ -145,7 +151,8 @@ if ($NeedBuild) {
 
 # ---- repair imported content ------------------------------------------------
 if ($NeedImport -and -not $NoImport.IsPresent) {
-    Write-Host 'importing: legacy assets and Station06 map (about a minute)'
+    try { & (Join-Path $PSScriptRoot 'PrepareModels.ps1') } catch { Write-Host $_; exit 2 }
+    Write-Host 'importing: legacy assets and Station06 map'
     & $EditorCmd $Project -run=pythonscript "-script=$Import" -unattended -nop4 -nosplash
     if ($LASTEXITCODE -ne 0) {
         Write-Host "import   : FAILED (exit $LASTEXITCODE), see Saved/Logs/DeadAir.log"

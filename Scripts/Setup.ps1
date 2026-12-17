@@ -9,10 +9,7 @@ function Check-Native([string]$Stage) { if ($LASTEXITCODE -ne 0) { throw "$Stage
 git submodule update --init --recursive
 Check-Native "Legacy checkout"
 if (-not (Test-Path "Legacy/game/models")) { throw "Original mesh data missing" }
-$Raw = Join-Path $Root 'Content/LegacyRaw'
-New-Item -ItemType Directory -Force $Raw | Out-Null
-Copy-Item -Path "Legacy/game/models" -Destination $Raw -Recurse -Force
-Copy-Item -Path "Legacy/game/CREDITS.txt" -Destination $Raw -Force
+& (Join-Path $PSScriptRoot "PrepareModels.ps1")
 $Project = Join-Path $Root 'DeadAir.uproject'
 $Build = Join-Path $EngineRoot 'Engine/Build/BatchFiles/Build.bat'
 $EditorCmd = Join-Path $EngineRoot 'Engine/Binaries/Win64/UnrealEditor-Cmd.exe'

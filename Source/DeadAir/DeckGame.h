@@ -77,6 +77,10 @@ public:
     bool LocalReady=false;
     UPROPERTY() TObjectPtr<UProceduralMeshComponent> Receiver;
     UPROPERTY() TObjectPtr<UProceduralMeshComponent> CrewShell;
+    UPROPERTY() TObjectPtr<USceneComponent> CrewRig;
+    UPROPERTY() TObjectPtr<USceneComponent> ReceiverRig;
+    UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> CrewBoots;
+    float ReceiverReach=1.f;
     void InitLocal();
     void ToggleSettings();
     void SetMousePercent(int32 Percent);
@@ -133,7 +137,10 @@ private:
     UPROPERTY() TObjectPtr<AActor> Architecture;
     UPROPERTY() TObjectPtr<AActor> Monster;
     UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> RelayMarkers;
-    UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> Legs;
+    UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> Legs;
+    UPROPERTY() TObjectPtr<USceneComponent> WeaverBody;
+    UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> WeaverJaws;
+    UPROPERTY() TObjectPtr<USceneComponent> ListenerRig;
     UPROPERTY() TArray<TObjectPtr<UPointLightComponent>> Lights;
     TArray<FLinearColor> OriginalLightColors;
     TArray<float> LightPhase;

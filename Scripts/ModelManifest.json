@@ -1,0 +1,152 @@
+{
+  "legacy_commit": "80e1a8a9c5bfd09eb504b596903838e2dcb300a3",
+  "original": [
+    {
+      "name": "arml.meshdata",
+      "git_blob": "585d43c9f5d2e4f46a40284cde50e08c80bbbf0d",
+      "bytes": 321560
+    },
+    {
+      "name": "armr.meshdata",
+      "git_blob": "a2877ab2eab8168394a27ab063c45c9ff24bb1e6",
+      "bytes": 321560
+    },
+    {
+      "name": "bootl.meshdata",
+      "git_blob": "bd94b7043ddd1c81e986b94923df0d56f354591d",
+      "bytes": 392120
+    },
+    {
+      "name": "bootr.meshdata",
+      "git_blob": "3a2af9ab7b4da54c7c9b73a949685f21eefdded5",
+      "bytes": 392120
+    },
+    {
+      "name": "bulkhead.meshdata",
+      "git_blob": "f1be6122dd3cd261e3a50e8b222a101e234fb40c",
+      "bytes": 305576
+    },
+    {
+      "name": "console.meshdata",
+      "git_blob": "fed6d5b1043be93227196a6621593edc34846d12",
+      "bytes": 857144
+    },
+    {
+      "name": "crew.meshdata",
+      "git_blob": "d92d2aa3ba78349c1afbccf91a253dae483ba793",
+      "bytes": 1795856
+    },
+    {
+      "name": "fan_case.meshdata",
+      "git_blob": "026c543c8db0b6392e8897b9ba6961c1c79c73b4",
+      "bytes": 414344
+    },
+    {
+      "name": "flex.meshdata",
+      "git_blob": "5dda519877ffe07d01de3accb2fb7644e7e02da4",
+      "bytes": 73016
+    },
+    {
+      "name": "impeller.meshdata",
+      "git_blob": "2dcceeef28f30a4e8c0af57cfa5b0038c4c74bcd",
+      "bytes": 99512
+    },
+    {
+      "name": "legl.meshdata",
+      "git_blob": "0299e0287ad4e0a58ecc41fdacae2753d5f50fd9",
+      "bytes": 260456
+    },
+    {
+      "name": "legr.meshdata",
+      "git_blob": "30e9ae73023348ec45b2d812f41a9748f8803fa6",
+      "bytes": 260456
+    },
+    {
+      "name": "lift.meshdata",
+      "git_blob": "f47c04b6b17e57b00982342d5746722703c64356",
+      "bytes": 194552
+    },
+    {
+      "name": "litter.meshdata",
+      "git_blob": "0e3158e9c69b0cbed0d74d4b4e3312a8544b802f",
+      "bytes": 31112
+    },
+    {
+      "name": "locker.meshdata",
+      "git_blob": "bb6f0f4d60b17475c62e5bb670cdb320f3004c1f",
+      "bytes": 122840
+    },
+    {
+      "name": "loops.meshdata",
+      "git_blob": "c9ef21c1f285f2f68b2b49bdf9f6f8c3a52cc910",
+      "bytes": 35432
+    },
+    {
+      "name": "louvre.meshdata",
+      "git_blob": "b80d43ff59d45a43d819e633563ed535db816d09",
+      "bytes": 27944
+    },
+    {
+      "name": "overhead.meshdata",
+      "git_blob": "5b2064b85694bb0a58675fb0ad9d96e876044e47",
+      "bytes": 98840
+    },
+    {
+      "name": "oxygen.meshdata",
+      "git_blob": "bc14de6fba8398c9804e4075b0c016979821205d",
+      "bytes": 434312
+    },
+    {
+      "name": "receiver.meshdata",
+      "git_blob": "3bf65baf3ede0218c2d037eba42287f5eb4e27da",
+      "bytes": 970592
+    },
+    {
+      "name": "sconce.meshdata",
+      "git_blob": "f04d281714b4acb723a80da8502990b3e687e9fe",
+      "bytes": 64952
+    },
+    {
+      "name": "skull.meshdata",
+      "git_blob": "0fd422607c3c2d4368ae3c151ba29eac10b7bd7e",
+      "bytes": 2367416
+    },
+    {
+      "name": "switches.meshdata",
+      "git_blob": "4b3c8764138e7368a571671a0b90b8772bee8304",
+      "bytes": 806504
+    },
+    {
+      "name": "thorax.meshdata",
+      "git_blob": "80049bac910f454d969a442a1a850fd112050a80",
+      "bytes": 3332456
+    },
+    {
+      "name": "trim.meshdata",
+      "git_blob": "7448061be95ed498e5711cc82fb420099e8be1c9",
+      "bytes": 57608
+    },
+    {
+      "name": "troffer.meshdata",
+      "git_blob": "7637f7758973d7523b58f39af76058be21521eb1",
+      "bytes": 20888
+    },
+    {
+      "name": "valves.meshdata",
+      "git_blob": "1f3cbd94dcd487a74db93923bdc5887054571419",
+      "bytes": 171320
+    }
+  ],
+  "generated": [
+    "weaver_body.meshdata",
+    "weaver_eye.meshdata",
+    "weaver_jaw_0.meshdata",
+    "weaver_jaw_1.meshdata",
+    "weaver_link_0.meshdata",
+    "weaver_link_1.meshdata",
+    "weaver_link_2.meshdata",
+    "weaver_link_3.meshdata",
+    "weaver_link_4.meshdata",
+    "weaver_link_5.meshdata"
+  ]
+}

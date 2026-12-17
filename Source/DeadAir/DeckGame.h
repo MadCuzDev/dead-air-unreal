@@ -30,7 +30,7 @@ public:
     virtual void BeginPlay() override;
     virtual void Tick(float Delta) override;
     virtual void SetupPlayerInputComponent(UInputComponent* Input) override;
-    virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
+    virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     UPROPERTY(VisibleAnywhere) TObjectPtr<UCameraComponent> Camera;
     UPROPERTY(VisibleAnywhere) TObjectPtr<USpotLightComponent> Torch;
     UPROPERTY(Replicated) bool Lamp=true;
@@ -82,7 +82,7 @@ public:
     ADeckState();
     virtual void BeginPlay() override;
     virtual void Tick(float Delta) override;
-    virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
+    virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     UPROPERTY(Replicated) TArray<FDeckRelay> Relays;
     UPROPERTY(Replicated) FVector Beast=FVector(2880,1080,0);
     UPROPERTY(Replicated) float BeastYaw=0;

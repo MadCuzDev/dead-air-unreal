@@ -138,8 +138,8 @@ void ADeckCharacter::BeginPlay(){
     Super::BeginPlay();
     if(IsLocallyControlled()&&GConfig){GConfig->GetFloat(TEXT("DeadAir.Settings"),TEXT("MouseSensitivity"),Sensitivity,GGameUserSettingsIni);Sensitivity=FMath::Clamp(Sensitivity,.01f,4.f);}
 }
-void ADeckCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out)const{
-    Super::GetLifetimeReplicatedProps(Out);
+void ADeckCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps)const{
+    Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME(ADeckCharacter,Lamp);DOREPLIFETIME(ADeckCharacter,Focus);DOREPLIFETIME(ADeckCharacter,Sprint);DOREPLIFETIME(ADeckCharacter,Down);
     DOREPLIFETIME(ADeckCharacter,Energy);DOREPLIFETIME(ADeckCharacter,Power);DOREPLIFETIME(ADeckCharacter,Shield);DOREPLIFETIME(ADeckCharacter,Revive);DOREPLIFETIME(ADeckCharacter,Tuning);
     DOREPLIFETIME(ADeckCharacter,PingLocation);DOREPLIFETIME(ADeckCharacter,PingUntil);
@@ -213,8 +213,8 @@ void ADeckCharacter::Tick(float Delta){
 }
 
 ADeckState::ADeckState(){PrimaryActorTick.bCanEverTick=true;NetUpdateFrequency=20;}
-void ADeckState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out)const{
-    Super::GetLifetimeReplicatedProps(Out);
+void ADeckState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps)const{
+    Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME(ADeckState,Relays);DOREPLIFETIME(ADeckState,Beast);DOREPLIFETIME(ADeckState,BeastYaw);DOREPLIFETIME(ADeckState,Time);
     DOREPLIFETIME(ADeckState,Awake);DOREPLIFETIME(ADeckState,Pinned);DOREPLIFETIME(ADeckState,Weaver);DOREPLIFETIME(ADeckState,Difficulty);
     DOREPLIFETIME(ADeckState,Result);DOREPLIFETIME(ADeckState,Cleared);DOREPLIFETIME(ADeckState,Recall);DOREPLIFETIME(ADeckState,Notice);
@@ -318,9 +318,9 @@ void ADeckState::UpdateVisuals(float Delta){
             BeamBetween(Legs[2*I],Hip,Knee,10);BeamBetween(Legs[2*I+1],Knee,Foot,7);
         }
     }
-    for(int I=0;I<RelayMarkers.Num();++I){auto* M=Relays[I].Done?Green:Amber;if(M)RelayMarkers[I]->SetMaterial(0,M);}
+    for(int I=0;I<RelayMarkers.Num();++I){UMaterialInterface* M=Relays[I].Done?Green.Get():Amber.Get();if(M)RelayMarkers[I]->SetMaterial(0,M);}
     if(Cleared!=LastCleared){Cue(GetWorld(),TEXT("lock"),Monster->GetActorLocation());LastCleared=Cleared;}
-    if(Cleared==3)for(auto* L:Lights)L->SetLightColor(FLinearColor(1,.05,.01));
+    if(Cleared==3)for(const auto& L:Lights)L->SetLightColor(FLinearColor(1,.05,.01));
 }
 void ADeckState::Tick(float Delta){
     Super::Tick(Delta);

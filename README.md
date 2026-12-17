@@ -4,7 +4,7 @@ Independent Unreal Engine 5.8 C++ remake of [Dead Air Remastered](https://github
 
 ## Status
 
-The first native slice was compiled and launched locally on UE 5.8.4 at commit 9da1daa. The later source changes restore the title/lobby, multiplayer round options, Weaver surface movement and 48-link gait, spatial claw contacts, original props and vertex materials, first-person receiver, Listener animation, audio and settings. **The later changes have not been built or run in Unreal yet.** See [migration checklist](Docs/Migration.md) for outstanding parity and test requirements.
+The native port through commit 0fa60a7 was reported compiled, imported and launched locally on UE 5.8.4, with the Deck automation test passing. The source contains title/lobby, multiplayer round options, Weaver surface movement and 48-link gait, spatial claw contacts, original props and vertex materials, first-person receiver, Listener animation, audio and settings. The local handover reported a title-screen startup issue; the subsequent launch-routing fix and Launch automation test still require local verification. See [migration checklist](Docs/Migration.md) for outstanding parity and test requirements.
 
 ## Windows setup
 
@@ -19,7 +19,7 @@ powershell -ExecutionPolicy Bypass -File .\Scripts\Setup.ps1 -EngineRoot "$env:U
 .\Scripts\Play.cmd
 ```
 
-Use the actual engine directory if the launcher installed elsewhere. Setup copies the original mesh data, builds the editor module, imports assets (including synthesized claw sounds), and creates the map. Play.cmd with no arguments opens the title screen; Play.cmd Weaver 2 opens a hard Weaver listen-server shift directly. Play.cmd /editor opens the editor; Play.cmd /join 127.0.0.1:27606 connects directly.
+Use the actual engine directory if the launcher installed elsewhere. Setup copies the original mesh data, builds the editor module, imports assets (including synthesized claw sounds), and creates the map. Play.cmd with no arguments requests the title screen; Play.cmd Weaver 2 requests a hard Weaver listen-server shift directly. The game defaults to the title in standalone without explicit shift options. To diagnose startup, search Saved/Logs/DeadAir.log for `DeadAir: InitGame`, `DeadAir: InitGameState`, `DeadAir: State BeginPlay` and `DeadAir: HUD`. Screen 0 = shift, 1 = title, 2 = lobby, 3 = result. For a title launch, expect screen 1 at all four stages and three initialized relays. Play.cmd /editor opens the editor; Play.cmd /join 127.0.0.1:27606 connects directly.
 
 ## Controls
 

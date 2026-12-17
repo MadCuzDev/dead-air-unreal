@@ -1,6 +1,6 @@
 # Conversion and validation checklist
 
-Legacy revision: 80e1a8a9c5bfd09eb504b596903838e2dcb300a3. Prior UE baseline verified locally at 9da1daa; no engine is available to this editing environment. All later changes below are source-level implementations awaiting compilation and runtime validation.
+Legacy revision: 80e1a8a9c5bfd09eb504b596903838e2dcb300a3. The handover reports that the UE baseline through 0fa60a7 compiled and launched, with asset import and the Deck automation test succeeding. That does not establish gameplay parity. The launch-routing fix and Launch automation test introduced afterward are not locally verified; no engine is available to this editing environment.
 
 | System | Status |
 |---|---|
@@ -25,7 +25,7 @@ Legacy revision: 80e1a8a9c5bfd09eb504b596903838e2dcb300a3. Prior UE baseline ver
 
 ## Acceptance checklist
 
-1. Build current main with UE 5.8.4 and run Setup.ps1 again; fix any UHT, compiler and Python import issues first.
+1. Build current main with UE 5.8.4 and run Setup.ps1 again; fix any UHT, compiler and Python import issues first. Close any older editor/game process and test `Play.cmd /menu /wait` in a fresh process. Check the four `DeadAir:` startup log lines for screen 1 and three relays. Test Solo Shift, Return to Title, Host Lobby and Start Shift in sequence. Explicit direct launch `Play.cmd Weaver 2 /wait` should report screen 0 and difficulty 2.
 2. Run Scripts/Test.ps1 and inspect Automation log. Run the original gameplay control list in Legacy/PLAY.txt, checking both monsters at each difficulty.
 3. Verify the Weaver pins correctly overhead, reaches walls without crossing them, lands on the floor before capture, and has no repeated audio during pinning. Compare against Legacy/qa/surfaces.gd, legs.gd, coat.gd and footfalls.gd.
 4. Test two clients, late join during a shift, revive, four-player cap, host departure, relay synchronization and exit conditions. Verify direct IP join from title.

@@ -2,6 +2,32 @@
 #include "CoreMinimal.h"
 
 namespace Deck {
+    // URL options are local to each world load. Missing options mean title,
+    // never an implicit running shift. The explicit legacy Monster/listen
+    // options still work for command-line and PIE development.
+    enum class ELaunchScreen : uint8 { Shift=0, Title=1, Lobby=2 };
+    inline ELaunchScreen LaunchScreen(const FString& Options,bool DefaultToShift=false){
+        TArray<FString> Tokens;
+        Options.ParseIntoArray(Tokens,TEXT("?"),true);
+        bool Title=false,Lobby=false,Shift=false,Direct=false;
+        for(const FString& Token:Tokens){
+            FString Key,Value;
+            if(!Token.Split(TEXT("="),&Key,&Value))Key=Token;
+            Key.TrimStartAndEndInline();
+            if(Key.Equals(TEXT("Title"),ESearchCase::IgnoreCase))Title=true;
+            else if(Key.Equals(TEXT("Lobby"),ESearchCase::IgnoreCase))Lobby=true;
+            else if(Key.Equals(TEXT("Shift"),ESearchCase::IgnoreCase))Shift=true;
+            else if(Key.Equals(TEXT("Monster"),ESearchCase::IgnoreCase)||Key.Equals(TEXT("listen"),ESearchCase::IgnoreCase))Direct=true;
+        }
+        if(Title)return ELaunchScreen::Title;
+        if(Lobby)return ELaunchScreen::Lobby;
+        if(Shift||Direct||DefaultToShift)return ELaunchScreen::Shift;
+        return ELaunchScreen::Title;
+    }
+    inline FString RoundOptions(bool Weaver,int32 Difficulty,bool Listen=false,bool Lobby=false){
+        return FString::Printf(TEXT("%s%s=1?Monster=%s?Difficulty=%d"),Listen?TEXT("listen?"):TEXT(""),Lobby?TEXT("Lobby"):TEXT("Shift"),Weaver?TEXT("Weaver"):TEXT("Listener"),FMath::Clamp(Difficulty,0,3));
+    }
+
     constexpr int N=17;
     constexpr float Cell=360.f;
     inline const TCHAR* Map[N] = {

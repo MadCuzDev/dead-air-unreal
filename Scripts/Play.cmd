@@ -32,8 +32,7 @@ set "SETUP=%~dp0..\Scripts\Setup.ps1"
 
 set "MONSTER=Listener"
 set "DIFFICULTY=1"
-set "MODE=host"
-if "%~1"=="" set "MODE=menu"
+set "MODE=menu"
 set "JOIN="
 set "EDITOR="
 set "WAIT="
@@ -47,13 +46,14 @@ if /i "%~1"=="/editor" ( set "EDITOR=1"  & shift & goto parse )
 if /i "%~1"=="/wait"   ( set "WAIT=1"    & shift & goto parse )
 if /i "%~1"=="/check"  ( set "CHECK=1"   & shift & goto parse )
 if /i "%~1"=="/?"      goto usage
-if "%~1"=="0" ( set "DIFFICULTY=0" & shift & goto parse )
-if "%~1"=="1" ( set "DIFFICULTY=1" & shift & goto parse )
-if "%~1"=="2" ( set "DIFFICULTY=2" & shift & goto parse )
-if "%~1"=="3" ( set "DIFFICULTY=3" & shift & goto parse )
-set "MONSTER=%~1"
-shift
-goto parse
+if "%~1"=="0" ( set "MODE=host" & set "DIFFICULTY=0" & shift & goto parse )
+if "%~1"=="1" ( set "MODE=host" & set "DIFFICULTY=1" & shift & goto parse )
+if "%~1"=="2" ( set "MODE=host" & set "DIFFICULTY=2" & shift & goto parse )
+if "%~1"=="3" ( set "MODE=host" & set "DIFFICULTY=3" & shift & goto parse )
+if /i "%~1"=="Listener" ( set "MODE=host" & set "MONSTER=Listener" & shift & goto parse )
+if /i "%~1"=="Weaver" ( set "MODE=host" & set "MONSTER=Weaver" & shift & goto parse )
+echo Unknown argument: %~1
+exit /b 2
 :parsed
 
 echo engine : %EXE%
@@ -86,7 +86,7 @@ if defined CHECK exit /b 0
 tasklist /fi "imagename eq UnrealEditor.exe" 2>nul | find /i "UnrealEditor.exe" >nul
 if not errorlevel 1 echo note   : an UnrealEditor.exe is already running; hosting needs port 27606 free
 
-set "URL=/Game/Maps/Station06?listen?Monster=%MONSTER%?Difficulty=%DIFFICULTY%"
+set "URL=/Game/Maps/Station06?listen?Shift=1?Monster=%MONSTER%?Difficulty=%DIFFICULTY%"
 if /i "%MODE%"=="join" if defined JOIN set "URL=%JOIN%"
 if /i "%MODE%"=="menu" set "URL=/Game/Maps/Station06?Title=1"
 
@@ -100,6 +100,7 @@ if defined EDITOR (
 )
 
 echo start  : %URL%
+rem Unreal startup diagnostics: search Saved\Logs\DeadAir.log for DeadAir: InitGame and HUD screen.
 if defined WAIT (
     "%EXE%" "%PROJ%" "%URL%" -game -window -ResX=1600 -ResY=900 -log
     exit /b !errorlevel!

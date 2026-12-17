@@ -181,7 +181,7 @@ public:
     virtual void RestartPlayer(AController* NewPlayer) override;
     virtual FString InitNewPlayer(APlayerController* NewPlayerController,const FUniqueNetIdRepl& UniqueId,const FString& Options,const FString& Portal) override;
 private:
-    int32 SelectedFrontEnd=0;
+    int32 SelectedFrontEnd=1;
     bool SelectedWeaver=false;
     int32 SelectedDifficulty=1;
 };
@@ -194,6 +194,7 @@ public:
 private:
     FString Address=TEXT("127.0.0.1:27606");
     int32 LastScreen=-1;
+    int32 LastLoggedScreen=-2;
     bool EditingAddress=false;
     void DrawFrontEnd(ADeckCharacter* P,ADeckState* S);
 };

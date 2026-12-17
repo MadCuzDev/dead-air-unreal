@@ -1,0 +1,3 @@
+[submodule "Legacy"]
+	path = Legacy
+	url = https://github.com/MadCuzDev/dead-air-remastered.git

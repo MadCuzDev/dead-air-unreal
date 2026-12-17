@@ -1,0 +1,446 @@
+#include "DeckGame.h"
+#include "DeckRules.h"
+#include "Camera/CameraComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/SpotLightComponent.h"
+#include "Components/PointLightComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Components/SceneComponent.h"
+#include "Components/InputComponent.h"
+#include "Components/ExponentialHeightFogComponent.h"
+#include "Engine/ExponentialHeightFog.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/World.h"
+#include "Engine/Canvas.h"
+#include "Engine/Engine.h"
+#include "EngineUtils.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerState.h"
+#include "Kismet/GameplayStatics.h"
+#include "Materials/MaterialInterface.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "Misc/ConfigCacheIni.h"
+#include "Net/UnrealNetwork.h"
+#include "ProceduralMeshComponent.h"
+#include "Sound/SoundBase.h"
+#include "InputCoreTypes.h"
+
+namespace {
+ADeckState* State(const AActor* A){return A->GetWorld()->GetGameState<ADeckState>();}
+UMaterialInterface* Mat(const TCHAR* Name){
+    return LoadObject<UMaterialInterface>(nullptr,*FString::Printf(TEXT("/Game/DeadAirImported/Materials/%s.%s"),Name,Name));
+}
+UStaticMesh* Shape(const TCHAR* Name){
+    return LoadObject<UStaticMesh>(nullptr,*FString::Printf(TEXT("/Engine/BasicShapes/%s.%s"),Name,Name));
+}
+void Cue(UWorld* World,const TCHAR* Name,FVector At){
+    auto* Sound=LoadObject<USoundBase>(nullptr,*FString::Printf(TEXT("/Game/DeadAirImported/Audio/%s.%s"),Name,Name));
+    if(Sound) UGameplayStatics::PlaySoundAtLocation(World,Sound,At);
+}
+AActor* NewVisual(UWorld* World){
+    AActor* A=World->SpawnActor<AActor>();
+    auto* Root=NewObject<USceneComponent>(A);
+    A->SetRootComponent(Root);
+    Root->RegisterComponent();
+    return A;
+}
+UStaticMeshComponent* Piece(AActor* A,const TCHAR* ShapeName,FVector P,FVector Size,UMaterialInterface* Material,bool Collision=false,FRotator Rotation=FRotator::ZeroRotator){
+    auto* C=NewObject<UStaticMeshComponent>(A);
+    C->SetupAttachment(A->GetRootComponent());
+    C->SetStaticMesh(Shape(ShapeName));
+    C->SetRelativeLocation(P);
+    C->SetRelativeRotation(Rotation);
+    C->SetRelativeScale3D(Size/100.f);
+    if(Material) C->SetMaterial(0,Material);
+    C->SetCollisionProfileName(Collision?TEXT("BlockAll"):TEXT("NoCollision"));
+    C->RegisterComponent();
+    return C;
+}
+UPointLightComponent* Light(AActor* A,FVector P,FLinearColor Color,float Intensity,float Radius){
+    auto* L=NewObject<UPointLightComponent>(A);
+    L->SetupAttachment(A->GetRootComponent());
+    L->SetRelativeLocation(P);
+    L->SetLightColor(Color);
+    L->SetIntensity(Intensity);
+    L->SetAttenuationRadius(Radius);
+    L->SetCastShadows(false);
+    L->RegisterComponent();
+    return L;
+}
+// Legacy binary: uint32 vertex/index counts; positions, normals, RGBA, UV, indices.
+// Godot metres (X,Y up,Z) -> Unreal centimetres (X,Y deck,Z up). Swap winding.
+bool Prop(AActor* A,const TCHAR* Name,FVector Location,UMaterialInterface* Material,float Yaw=0){
+    TArray<uint8> Bytes;
+    const FString Path=FPaths::ProjectContentDir()/TEXT("LegacyRaw/models")/(FString(Name)+TEXT(".meshdata"));
+    if(!FFileHelper::LoadFileToArray(Bytes,*Path)||Bytes.Num()<8) return false;
+    int32 V=0,I=0;
+    FMemory::Memcpy(&V,Bytes.GetData(),4); FMemory::Memcpy(&I,Bytes.GetData()+4,4);
+    if(V<=0||I<=0||I%3||8ll+48ll*V+4ll*I!=Bytes.Num()) return false;
+    const auto ReadFloat=[&](int64 Offset){float F;FMemory::Memcpy(&F,Bytes.GetData()+Offset,4);return F;};
+    TArray<FVector> Vert,Norm;TArray<FVector2D> UV;TArray<FLinearColor> Color;TArray<int32> Tri;TArray<FProcMeshTangent> Tangents;
+    Vert.Reserve(V);Norm.Reserve(V);UV.Reserve(V);Color.Reserve(V);Tangents.Reserve(V);Tri.SetNumUninitialized(I);
+    for(int J=0;J<V;++J){
+        int64 B=8ll+12ll*J,N=8ll+12ll*V+12ll*J,C=8ll+24ll*V+16ll*J,U=8ll+40ll*V+8ll*J;
+        Vert.Add(FVector(ReadFloat(B),ReadFloat(B+8),ReadFloat(B+4))*100);
+        Norm.Add(FVector(ReadFloat(N),ReadFloat(N+8),ReadFloat(N+4)).GetSafeNormal());
+        Color.Add(FLinearColor(ReadFloat(C),ReadFloat(C+4),ReadFloat(C+8),ReadFloat(C+12)));
+        UV.Add(FVector2D(ReadFloat(U),ReadFloat(U+4)));
+        const FVector Axis=FMath::Abs(Norm.Last().Z)>.95?FVector::RightVector:FVector::UpVector;
+        Tangents.Add(FProcMeshTangent(FVector::CrossProduct(Axis,Norm.Last()).GetSafeNormal(),false));
+    }
+    FMemory::Memcpy(Tri.GetData(),Bytes.GetData()+8ll+48ll*V,I*4ll);
+    for(int J=0;J<I;J+=3){if(Tri[J]<0||Tri[J]>=V||Tri[J+1]<0||Tri[J+1]>=V||Tri[J+2]<0||Tri[J+2]>=V)return false;Swap(Tri[J+1],Tri[J+2]);}
+    auto* C=NewObject<UProceduralMeshComponent>(A);
+    C->SetupAttachment(A->GetRootComponent());
+    C->SetRelativeLocation(Location);
+    C->SetRelativeRotation(FRotator(0,Yaw,0));
+    C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    C->RegisterComponent();
+    C->CreateMeshSection_LinearColor(0,Vert,Tri,Norm,UV,Color,Tangents,false);
+    if(Material) C->SetMaterial(0,Material);
+    return true;
+}
+TArray<ADeckCharacter*> Crew(UWorld* W){
+    TArray<ADeckCharacter*> Out;
+    for(TActorIterator<ADeckCharacter> It(W);It;++It) if(It->GetController())Out.Add(*It);
+    return Out;
+}
+void BeamBetween(UStaticMeshComponent* C,FVector A,FVector B,float Width){
+    const FVector D=B-A;
+    C->SetRelativeLocation((A+B)*.5);
+    C->SetRelativeRotation(FRotationMatrix::MakeFromZ(D.GetSafeNormal()).Rotator());
+    C->SetRelativeScale3D(FVector(Width,Width,D.Size())/100.f);
+}
+}
+
+ADeckCharacter::ADeckCharacter(){
+    PrimaryActorTick.bCanEverTick=true;
+    bReplicates=true;
+    GetCapsuleComponent()->InitCapsuleSize(48,88);
+    bUseControllerRotationYaw=true;
+    GetCharacterMovement()->bOrientRotationToMovement=false;
+    GetCharacterMovement()->MaxWalkSpeed=325;
+    GetCharacterMovement()->MaxAcceleration=2200;
+    GetCharacterMovement()->BrakingDecelerationWalking=1900;
+    GetCharacterMovement()->bCanWalkOffLedges=false;
+    Camera=CreateDefaultSubobject<UCameraComponent>(TEXT("Camera"));
+    Camera->SetupAttachment(GetCapsuleComponent());Camera->SetRelativeLocation(FVector(0,0,75));Camera->bUsePawnControlRotation=true;Camera->FieldOfView=90;
+    Torch=CreateDefaultSubobject<USpotLightComponent>(TEXT("Torch"));Torch->SetupAttachment(Camera);
+    Torch->SetRelativeLocation(FVector(10,0,-10));Torch->SetIntensity(16000);Torch->SetAttenuationRadius(2300);Torch->SetOuterConeAngle(36);Torch->SetInnerConeAngle(18);
+    Torch->SetLightColor(FLinearColor(1,.91,.75));
+    auto* Body=CreateDefaultSubobject<UStaticMeshComponent>(TEXT("CrewBody"));
+    Body->SetupAttachment(GetCapsuleComponent());Body->SetStaticMesh(Shape(TEXT("Cylinder")));Body->SetRelativeScale3D(FVector(.7,.7,1.45));
+    Body->SetCollisionEnabled(ECollisionEnabled::NoCollision);Body->SetOwnerNoSee(true);
+}
+void ADeckCharacter::BeginPlay(){
+    Super::BeginPlay();
+    if(IsLocallyControlled()&&GConfig){GConfig->GetFloat(TEXT("DeadAir.Settings"),TEXT("MouseSensitivity"),Sensitivity,GGameUserSettingsIni);Sensitivity=FMath::Clamp(Sensitivity,.01f,4.f);}
+}
+void ADeckCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out)const{
+    Super::GetLifetimeReplicatedProps(Out);
+    DOREPLIFETIME(ADeckCharacter,Lamp);DOREPLIFETIME(ADeckCharacter,Focus);DOREPLIFETIME(ADeckCharacter,Sprint);DOREPLIFETIME(ADeckCharacter,Down);
+    DOREPLIFETIME(ADeckCharacter,Energy);DOREPLIFETIME(ADeckCharacter,Power);DOREPLIFETIME(ADeckCharacter,Shield);DOREPLIFETIME(ADeckCharacter,Revive);DOREPLIFETIME(ADeckCharacter,Tuning);
+    DOREPLIFETIME(ADeckCharacter,PingLocation);DOREPLIFETIME(ADeckCharacter,PingUntil);
+}
+void ADeckCharacter::SetupPlayerInputComponent(UInputComponent* I){
+    Super::SetupPlayerInputComponent(I);
+    I->BindAxis(TEXT("Forward"),this,&ADeckCharacter::Forward);I->BindAxis(TEXT("Right"),this,&ADeckCharacter::Right);
+    I->BindAxis(TEXT("Yaw"),this,&ADeckCharacter::LookYaw);I->BindAxis(TEXT("Pitch"),this,&ADeckCharacter::LookPitch);
+    I->BindAction(TEXT("Sprint"),IE_Pressed,this,&ADeckCharacter::SprintOn);I->BindAction(TEXT("Sprint"),IE_Released,this,&ADeckCharacter::SprintOff);
+    I->BindAction(TEXT("Focus"),IE_Pressed,this,&ADeckCharacter::FocusOn);I->BindAction(TEXT("Focus"),IE_Released,this,&ADeckCharacter::FocusOff);
+    I->BindAction(TEXT("Use"),IE_Pressed,this,&ADeckCharacter::UseOn);I->BindAction(TEXT("Use"),IE_Released,this,&ADeckCharacter::UseOff);
+    I->BindAction(TEXT("Lamp"),IE_Pressed,this,&ADeckCharacter::ToggleLamp);I->BindAction(TEXT("Ping"),IE_Pressed,this,&ADeckCharacter::Ping);
+    I->BindAction(TEXT("DeckMap"),IE_Pressed,this,&ADeckCharacter::MapOn);I->BindAction(TEXT("DeckMap"),IE_Released,this,&ADeckCharacter::MapOff);
+    I->BindKey(EKeys::F1,IE_Pressed,this,&ADeckCharacter::RestartListener);I->BindKey(EKeys::F2,IE_Pressed,this,&ADeckCharacter::RestartWeaver);
+    I->BindKey(EKeys::F3,IE_Pressed,this,&ADeckCharacter::NextDifficulty);
+    I->BindKey(EKeys::F5,IE_Pressed,this,&ADeckCharacter::SensDown);I->BindKey(EKeys::F6,IE_Pressed,this,&ADeckCharacter::SensUp);I->BindKey(EKeys::F7,IE_Pressed,this,&ADeckCharacter::SensReset);
+}
+void ADeckCharacter::Forward(float V){if(!Down&&!Using) AddMovementInput(GetActorForwardVector(),V);}
+void ADeckCharacter::Right(float V){DialAxis=V;if(!Down&&!Using) AddMovementInput(GetActorRightVector(),V);}
+void ADeckCharacter::LookYaw(float V){AddControllerYawInput(V*.132f*Sensitivity);}
+void ADeckCharacter::LookPitch(float V){AddControllerPitchInput(V*.132f*Sensitivity);}
+void ADeckCharacter::SprintOn(){WantsSprint=true;}void ADeckCharacter::SprintOff(){WantsSprint=false;}
+void ADeckCharacter::FocusOn(){WantsFocus=true;}void ADeckCharacter::FocusOff(){WantsFocus=false;}
+void ADeckCharacter::UseOn(){Using=true;}void ADeckCharacter::UseOff(){Using=false;}
+void ADeckCharacter::ToggleLamp(){WantsLamp=!WantsLamp;}
+void ADeckCharacter::MapOn(){ShowMap=true;}void ADeckCharacter::MapOff(){ShowMap=false;}
+void ADeckCharacter::Ping(){ServerPing();}
+void ADeckCharacter::SensDown(){ChangeSensitivity(-.05f);}void ADeckCharacter::SensUp(){ChangeSensitivity(.05f);}void ADeckCharacter::SensReset(){ChangeSensitivity(1-Sensitivity);}
+void ADeckCharacter::ChangeSensitivity(float V){Sensitivity=FMath::Clamp(Sensitivity+V,.01f,4.f);if(GConfig){GConfig->SetFloat(TEXT("DeadAir.Settings"),TEXT("MouseSensitivity"),Sensitivity,GGameUserSettingsIni);GConfig->Flush(false,GGameUserSettingsIni);}}
+void ADeckCharacter::RestartListener(){if(HasAuthority())if(auto* S=State(this))GetWorld()->ServerTravel(FString::Printf(TEXT("/Game/Maps/Station06?Monster=Listener?Difficulty=%d"),S->Difficulty));}
+void ADeckCharacter::RestartWeaver(){if(HasAuthority())if(auto* S=State(this))GetWorld()->ServerTravel(FString::Printf(TEXT("/Game/Maps/Station06?Monster=Weaver?Difficulty=%d"),S->Difficulty));}
+void ADeckCharacter::NextDifficulty(){if(HasAuthority())if(auto* S=State(this))GetWorld()->ServerTravel(FString::Printf(TEXT("/Game/Maps/Station06?Monster=%s?Difficulty=%d"),S->Weaver?TEXT("Weaver"):TEXT("Listener"),(S->Difficulty+1)%4));}
+void ADeckCharacter::ApplyInput(bool InSprint,bool InFocus,bool InLamp,bool InUse,float InDial){
+    WantsSprint=InSprint;WantsFocus=InFocus;WantsLamp=InLamp;Using=InUse;DialAxis=FMath::IsFinite(InDial)?FMath::Clamp(InDial,-1.f,1.f):0;
+    LastCommand=GetWorld()->GetTimeSeconds();
+}
+void ADeckCharacter::ServerInput_Implementation(bool A,bool B,bool C,bool D,float E){ApplyInput(A,B,C,D,E);}
+void ADeckCharacter::ServerPing_Implementation(){
+    auto* S=State(this);if(!S||S->Time+6<PingUntil)return;
+    PingLocation=GetActorLocation();
+    if(!Down){FVector F=GetActorForwardVector();for(int I=1;I<=64;++I){FVector Next=GetActorLocation()+F*I*24;if(!Deck::Open(Deck::Grid(Next)))break;PingLocation=Next;}}
+    PingUntil=S->Time+7;
+}
+void ADeckCharacter::Capture(){
+    Down=true;GetCharacterMovement()->StopMovementImmediately();Revive=0;
+}
+void ADeckCharacter::Restore(){Down=false;Revive=0;Shield=State(this)?Deck::Difficulties[State(this)->Difficulty].Grace:5;}
+void ADeckCharacter::Tick(float Delta){
+    Super::Tick(Delta);
+    if(IsLocallyControlled()){
+        InputTimer-=Delta;
+        if(InputTimer<=0){if(HasAuthority())ApplyInput(WantsSprint,WantsFocus,WantsLamp,Using,DialAxis);else ServerInput(WantsSprint,WantsFocus,WantsLamp,Using,DialAxis);InputTimer=.05;}
+    }
+    if(HasAuthority()){
+        if(!IsLocallyControlled()&&GetWorld()->GetTimeSeconds()-LastCommand>.44){WantsSprint=false;WantsFocus=false;Using=false;DialAxis=0;}
+        Shield=FMath::Max(0.f,Shield-Delta);
+        Focus=WantsFocus&&!Hot&&!Down;Sprint=WantsSprint&&!Winded&&!Focus&&!Using&&!Down&&GetVelocity().SizeSquared2D()>100;
+        Lamp=WantsLamp;
+        Energy=FMath::Clamp(Energy+Delta*(Sprint?-.2f:.112f),0.f,1.f);
+        Power=FMath::Clamp(Power+Delta*(Focus?-.205f:.105f),0.f,1.f);
+        if(Energy<=0)Winded=true;else if(Energy>.23)Winded=false;
+        if(Power<=0)Hot=true;else if(Power>.38)Hot=false;
+    }
+    const bool LocalFocus=IsLocallyControlled()?WantsFocus&&Power>0:Focus;
+    const bool LocalSprint=IsLocallyControlled()?WantsSprint&&Energy>0:Sprint;
+    GetCharacterMovement()->MaxWalkSpeed=(Down||Using||(State(this)&&State(this)->Result))?0:(LocalFocus?200:(LocalSprint?560:325));
+    Torch->SetVisibility(!Down&&(Lamp||Focus));
+    Torch->SetOuterConeAngle(Focus?17:36);Torch->SetIntensity(Focus?30000:16000);
+    Camera->SetRelativeLocation(FVector(0,0,Down?-41:75));
+    Camera->SetFieldOfView(FMath::FInterpTo(Camera->FieldOfView,Sprint?97.f:90.f,Delta,6));
+}
+
+ADeckState::ADeckState(){PrimaryActorTick.bCanEverTick=true;NetUpdateFrequency=20;}
+void ADeckState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out)const{
+    Super::GetLifetimeReplicatedProps(Out);
+    DOREPLIFETIME(ADeckState,Relays);DOREPLIFETIME(ADeckState,Beast);DOREPLIFETIME(ADeckState,BeastYaw);DOREPLIFETIME(ADeckState,Time);
+    DOREPLIFETIME(ADeckState,Awake);DOREPLIFETIME(ADeckState,Pinned);DOREPLIFETIME(ADeckState,Weaver);DOREPLIFETIME(ADeckState,Difficulty);
+    DOREPLIFETIME(ADeckState,Result);DOREPLIFETIME(ADeckState,Cleared);DOREPLIFETIME(ADeckState,Recall);DOREPLIFETIME(ADeckState,Notice);
+}
+void ADeckState::InitRound(){
+    Difficulty=FMath::Clamp(Difficulty,0,3);Relays.Reset();
+    for(int I=0;I<3;++I){FDeckRelay R;R.Position=Deck::At(Deck::Sites[I][FMath::RandRange(0,1)])+FVector(0,-148,0);R.Dial=FMath::RandRange(0,12);R.Target=FMath::RandRange(22,37);Relays.Add(R);}
+    Recall=Difficulty!=3;Notice=TEXT("FIND THE THREE RELAYS / HOLD TAB FOR MAP");
+}
+void ADeckState::BeginPlay(){
+    Super::BeginPlay();
+    if(HasAuthority()&&Relays.IsEmpty())InitRound();
+    if(GetNetMode()!=NM_DedicatedServer) {Metal=Mat(TEXT("M_Metal"));Coat=Mat(TEXT("M_Coat"));Floor=Mat(TEXT("M_Floor"));Wall=Mat(TEXT("M_Wall"));Eye=Mat(TEXT("M_Eye"));Amber=Mat(TEXT("M_Amber"));Green=Mat(TEXT("M_Green"));}
+    BuildDeck();
+    if(GetNetMode()!=NM_DedicatedServer){BuildMonster();BuildRelays();}
+}
+void ADeckState::BuildDeck(){
+    Architecture=NewVisual(GetWorld());
+    const bool Visual=GetNetMode()!=NM_DedicatedServer;
+    for(int Y=0;Y<Deck::N;++Y)for(int X=0;X<Deck::N;++X){
+        FIntPoint Cell(X,Y);if(!Deck::Open(Cell))continue;
+        FVector P=Deck::At(Cell);
+        Piece(Architecture,TEXT("Cube"),P+FVector(0,0,-10),FVector(360,360,20),Floor,true);
+        Piece(Architecture,TEXT("Cube"),P+FVector(0,0,317),FVector(360,360,40),Metal,true);
+        for(auto D:Deck::Directions)if(!Deck::Open(Cell+D)){
+            const FVector W=P+FVector(D.X*180,D.Y*180,150);
+            Piece(Architecture,TEXT("Cube"),W,FVector(D.X?16:360,D.Y?16:360,300),Wall,true);
+            if(Visual&&(X+Y)%3==0){
+                const FVector In=P+FVector(D.X*170,D.Y*170,0);
+                float Yaw=FMath::RadiansToDegrees(FMath::Atan2(float(D.X),float(-D.Y)));
+                Prop(Architecture,(X+Y)%2?TEXT("valves"):TEXT("locker"),In,Metal,Yaw);
+            }
+        }
+        if(!Visual)continue;
+        if((X+2*Y)%4==0||Cell==FIntPoint(8,14)){
+            bool Red=(X+Y)%5==0;
+            Piece(Architecture,TEXT("Cube"),P+FVector(0,0,289),FVector(18,160,7),Red?Amber:Green);
+            Lights.Add(Light(Architecture,P+FVector(0,0,270),Red?FLinearColor(1,.13,.035):FLinearColor(.24,.68,.9),2300,650));
+        }
+        if((X+Y)%5==0)Prop(Architecture,TEXT("overhead"),P,Metal);
+        if((Y==3&&X%3==0)||(X==8&&Y==14))Prop(Architecture,TEXT("bulkhead"),P+FVector(0,-64,0),Metal);
+    }
+    if(Visual){
+        Prop(Architecture,TEXT("lift"),Deck::Start()+FVector(0,160,0),Metal);
+        Light(Architecture,Deck::Start()+FVector(0,0,230),FLinearColor(1,.38,.08),2500,500);
+        auto* Fog=GetWorld()->SpawnActor<AExponentialHeightFog>();
+        auto* FC=Fog->GetComponent();FC->SetFogDensity(.035);FC->SetFogHeightFalloff(.1);FC->SetVolumetricFog(true);
+    }
+}
+void ADeckState::BuildMonster(){
+    if(Monster)Monster->Destroy();
+    Monster=NewVisual(GetWorld());VisualWeaver=Weaver;Legs.Reset();
+    if(!Weaver){
+        if(!Prop(Monster,TEXT("thorax"),FVector::ZeroVector,Coat))Piece(Monster,TEXT("Cylinder"),FVector(0,0,135),FVector(60,45,150),Coat);
+        Prop(Monster,TEXT("skull"),FVector(0,14.7,226.7),Coat);
+        Prop(Monster,TEXT("legl"),FVector(-10.4,0,121),Coat);
+        Prop(Monster,TEXT("legr"),FVector(10.4,0,121),Coat);
+        Prop(Monster,TEXT("arml"),FVector(-35.6,-4.5,193.8),Coat);
+        Prop(Monster,TEXT("armr"),FVector(35.6,-4.5,193.8),Coat);
+    }else{
+        Piece(Monster,TEXT("Sphere"),FVector(0,45,74),FVector(105,150,83),Coat);
+        Piece(Monster,TEXT("Sphere"),FVector(0,-55,68),FVector(82,78,60),Coat);
+        for(int I=0;I<8;++I){float X=(I%4-1.5)*13;Piece(Monster,TEXT("Sphere"),FVector(X,-91,82-(I/4)*13),FVector(12,12,12),Eye);}
+        for(int I=0;I<16;++I)Legs.Add(Piece(Monster,TEXT("Cylinder"),FVector::ZeroVector,FVector(8,8,70),Coat));
+    }
+    Monster->SetActorHiddenInGame(!Awake);
+}
+void ADeckState::BuildRelays(){
+    for(auto A:RelayActors)if(A)A->Destroy();
+    RelayActors.Reset();RelayMarkers.Reset();
+    for(auto& R:Relays){
+        auto* A=NewVisual(GetWorld());A->SetActorLocation(R.Position);RelayActors.Add(A);
+        if(!Prop(A,TEXT("console"),FVector::ZeroVector,Metal))Piece(A,TEXT("Cube"),FVector(0,0,100),FVector(90,40,200),Metal);
+        RelayMarkers.Add(Piece(A,TEXT("Cube"),FVector(0,40,210),FVector(80,6,13),Amber));
+        Light(A,FVector(0,45,240),FLinearColor(1,.45,.12),1000,400);
+    }
+}
+int32 ADeckState::Nearby(const ADeckCharacter* P)const{
+    for(int I=0;I<Relays.Num();++I){
+        const FVector Delta=Relays[I].Position-P->GetActorLocation();
+        if(!Relays[I].Done&&Delta.Size2D()<215&&FVector::DotProduct(Delta.GetSafeNormal2D(),P->GetActorForwardVector())>.33)return I;
+    }return -1;
+}
+void ADeckState::UpdateVisuals(float Delta){
+    if(GetNetMode()==NM_DedicatedServer)return;
+    if(!Monster||VisualWeaver!=Weaver)BuildMonster();
+    if(RelayActors.Num()!=Relays.Num())BuildRelays();
+    else for(int I=0;I<RelayActors.Num();++I)if(!RelayActors[I]->GetActorLocation().Equals(Relays[I].Position,1)){BuildRelays();break;}
+    const FVector Old=Monster->GetActorLocation();
+    FVector Pos=FVector::Dist2D(Old,Beast)>300?Beast:FMath::VInterpTo(Old,Beast,Delta,14);
+    Monster->SetActorLocation(Pos);Monster->SetActorRotation(FRotator(0,BeastYaw,0));Monster->SetActorHiddenInGame(!Awake);
+    if(Weaver&&Legs.Num()==16){
+        const bool Moving=Awake&&!Pinned&&FVector::Dist2D(Old,Pos)>.1;
+        const float T=GetWorld()->GetTimeSeconds();
+        for(int I=0;I<8;++I){
+            float Side=I<4?-1:1;int K=I%4;
+            FVector Hip(Side*27,(K-1.5)*26,73);
+            const float Swing=Moving?FMath::Sin(T*10+((I+K)%2)*PI):0;
+            FVector Knee(Side*(90+K*4),(K-1.5)*50+Swing*16,120);
+            FVector Foot(Side*FMath::Min(135.f,100.f+K*7),(K-1.5)*79+Swing*34,5+FMath::Max(0.f,Swing)*21);
+            BeamBetween(Legs[2*I],Hip,Knee,10);BeamBetween(Legs[2*I+1],Knee,Foot,7);
+        }
+    }
+    for(int I=0;I<RelayMarkers.Num();++I){auto* M=Relays[I].Done?Green:Amber;if(M)RelayMarkers[I]->SetMaterial(0,M);}
+    if(Cleared!=LastCleared){Cue(GetWorld(),TEXT("lock"),Monster->GetActorLocation());LastCleared=Cleared;}
+    if(Cleared==3)for(auto* L:Lights)L->SetLightColor(FLinearColor(1,.05,.01));
+}
+void ADeckState::Tick(float Delta){
+    Super::Tick(Delta);
+    if(HasAuthority()&&!Result){
+        auto Players=Crew(GetWorld());TArray<ADeckCharacter*> Active;TSet<ADeckCharacter*> Reviving;TSet<int32> Operators;
+        if(!Players.IsEmpty()){
+            Time+=Delta;Pinned=false;if(Players.Num()>1)Recall=false;
+            int Inside=0;
+            for(auto* P:Players){
+                P->Tuning=-1;if(P->Down)continue;Active.Add(P);
+                FVector Pos=P->GetActorLocation();
+                if(FVector::Dist2D(Pos,Deck::Start())<265)++Inside;
+                if(P->Focus&&FVector::Dist2D(Pos,Beast)<1500&&Deck::Sight(Pos,Beast)){
+                    FVector Target=Beast+FVector(0,0,Weaver?73:180);
+                    FVector Aim=P->GetBaseAimRotation().Vector();
+                    if(FVector::DotProduct(Aim,(Target-(Pos+FVector(0,0,75))).GetSafeNormal())>.942)Pinned=true;
+                }
+                if(!P->Using)continue;
+                ADeckCharacter* Victim=nullptr;
+                for(auto* Q:Players)if(Q!=P&&Q->Down&&FVector::Dist2D(Pos,Q->GetActorLocation())<250&&Deck::Sight(Pos,Q->GetActorLocation())){Victim=Q;break;}
+                if(Victim){Reviving.Add(Victim);Victim->Revive+=Delta*.52;if(Victim->Revive>=1){Victim->Restore();Notice=TEXT("OPERATOR / BACK ON AIR");}continue;}
+                const int I=Nearby(P);if(I<0||Operators.Contains(I))continue;
+                Operators.Add(I);P->Tuning=I;auto& R=Relays[I];
+                if(FMath::Abs(P->DialAxis)>.5){
+                    P->DialTimer-=Delta;
+                    if(P->DialTimer<=0){R.Dial=FMath::Clamp(R.Dial+(P->DialAxis>0?1:-1),0,40);P->DialTimer=.085;}
+                }else P->DialTimer=0;
+                R.Progress=FMath::Clamp(R.Progress+Delta*(FMath::Abs(R.Dial-R.Target)<=1?.65f:-1.f),0.f,1.f);
+                if(R.Progress>=1){R.Done=true;P->Tuning=-1;++Cleared;Heard=Pos;Memory=9;Rest=FMath::Max(Rest,2.8f);Notice=Cleared==3?TEXT("LIFT ONLINE / REGROUP AT EXIT"):TEXT("RELAY / SIGNAL LOCKED");}
+            }
+            for(auto* P:Players)if(P->Down&&!Reviving.Contains(P))P->Revive=0;
+            if(Active.IsEmpty()){Result=-1;Notice=TEXT("SIGNAL LOST");}
+            else if(Cleared==3&&Inside==Players.Num()){Result=1;Notice=TEXT("SHIFT COMPLETE");}
+            else if(Awake)Hunt(Delta,Active);
+            else if(Cleared||Time>Deck::Difficulties[Difficulty].Wake){Awake=true;Notice=TEXT("MOVEMENT DETECTED / HOLD RMB TO PIN IT");}
+        }
+    }
+    UpdateVisuals(Delta);
+}
+void ADeckState::Hunt(float Delta,const TArray<ADeckCharacter*>& Active){
+    auto& D=Deck::Difficulties[Difficulty];Rest=FMath::Max(0.f,Rest-Delta);Memory-=Delta;Repath-=Delta;
+    ADeckCharacter* Target=nullptr;float Closest=FLT_MAX;
+    for(auto* P:Active){
+        const FVector Pos=P->GetActorLocation();float Distance=FVector::Dist2D(Beast,Pos);
+        if(P->Shield<=0&&Distance<Closest&&Distance<(P->Lamp||P->Focus?D.Lit:D.Dark)&&Deck::Sight(Beast,Pos)){Target=P;Closest=Distance;}
+        if((P->Sprint||P->Tuning>=0)&&Distance<2400){Heard=Pos;Memory=7;}
+    }
+    if(Target){Heard=Target->GetActorLocation();Memory=6;}
+    if(Pinned||Rest>0)return;
+    if(Target&&Closest<(Weaver?109.f:123.f)){
+        if(Recall&&Active.Num()==1&&Crew(GetWorld()).Num()==1){Recall=false;Target->SetActorLocation(Deck::Start()+FVector(0,0,88),false,nullptr,ETeleportType::TeleportPhysics);Target->Shield=6;Notice=TEXT("EMERGENCY RECALL / LAST LIFE");}
+        else {Target->Capture();Notice=TEXT("OPERATOR / SIGNAL LOST");}
+        Rest=D.Rest;Memory=0;Route.Reset();Repath=0;return;
+    }
+    if(Repath<=0){
+        Repath=.34;
+        if(Memory<=0){Heard=Active[FMath::RandRange(0,Active.Num()-1)]->GetActorLocation();Memory=9;}
+        Heard.Z=0;Route=Deck::Path(Beast,Heard);
+    }
+    if(Route.IsEmpty())return;
+    while(Route.Num()>1&&Deck::Sight(Beast,Route[1]))Route.RemoveAt(0);
+    FVector Dir=Route[0]-Beast;Dir.Z=0;
+    if(Dir.Size()<8){Route.RemoveAt(0);return;}
+    BeastYaw=Dir.Rotation().Yaw+90;
+    float Speed=Target?(295+Cleared*42)*D.Hunt:(225+Cleared*32)*D.Wander;
+    if(Weaver)Speed*=Target?.8f:1.17f;
+    if(Crew(GetWorld()).Num()==1)Speed*=.89;
+    Beast+=Dir.GetSafeNormal()*FMath::Min(Dir.Size(),Speed*Delta);
+}
+ADeckMode::ADeckMode(){DefaultPawnClass=ADeckCharacter::StaticClass();GameStateClass=ADeckState::StaticClass();HUDClass=ADeckHUD::StaticClass();}
+void ADeckMode::InitGame(const FString& MapName,const FString& Options,FString& ErrorMessage){
+    Super::InitGame(MapName,Options,ErrorMessage);
+    SelectedWeaver=UGameplayStatics::ParseOption(Options,TEXT("Monster")).Equals(TEXT("Weaver"),ESearchCase::IgnoreCase);
+    FString D=UGameplayStatics::ParseOption(Options,TEXT("Difficulty"));if(!D.IsEmpty())SelectedDifficulty=FMath::Clamp(FCString::Atoi(*D),0,3);
+}
+void ADeckMode::InitGameState(){Super::InitGameState();if(auto* S=GetGameState<ADeckState>()){S->Difficulty=SelectedDifficulty;S->Weaver=SelectedWeaver;S->InitRound();}}
+void ADeckMode::RestartPlayer(AController* NewPlayer){
+    if(!NewPlayer||NewPlayer->GetPawn())return;
+    const int Index=FMath::Clamp(GetNumPlayers()-1,0,3);
+    const float Offsets[4]={-55,55,-145,145};
+    FTransform Spawn(FRotator(0,-90,0),Deck::Start()+FVector(Offsets[Index],0,90));
+    RestartPlayerAtTransform(NewPlayer,Spawn);
+}
+FString ADeckMode::InitNewPlayer(APlayerController* P,const FUniqueNetIdRepl& Id,const FString& Options,const FString& Portal){
+    if(GetNumPlayers()>=4)return TEXT("Crew is full (4 operators)");
+    return Super::InitNewPlayer(P,Id,Options,Portal);
+}
+void ADeckHUD::DrawHUD(){
+    Super::DrawHUD();
+    auto* P=Cast<ADeckCharacter>(GetOwningPawn());auto* S=State(this);if(!Canvas||!P||!S)return;
+    FLinearColor Pale(.65,.9,.93),Orange(1,.45,.1);
+    DrawText(TEXT("DEAD AIR  /  STATION 06"),Pale,28,22,nullptr,1.5);
+    const TCHAR* Levels[]={TEXT("EASY"),TEXT("MEDIUM"),TEXT("HARD"),TEXT("NIGHTMARE")};
+    DrawText(FString::Printf(TEXT("%s  /  %s   |   RELAYS %d / 3"),S->Weaver?TEXT("WEAVER"):TEXT("LISTENER"),Levels[FMath::Clamp(S->Difficulty,0,3)],S->Cleared),Pale,28,54);
+    DrawText(FString::Printf(TEXT("STAMINA %3.0f%%    FOCUS %3.0f%%    LAMP %s"),P->Energy*100,P->Power*100,P->Lamp?TEXT("ON"):TEXT("OFF")),Pale,28,78);
+    DrawRect(FLinearColor(0,0,0,.65),28,101,180,6);DrawRect(Pale,28,101,180*P->Energy,6);
+    DrawRect(FLinearColor(0,0,0,.65),28,112,180,6);DrawRect(Orange,28,112,180*P->Power,6);
+    DrawText(S->Notice,Orange,28,132);
+    DrawText(FString::Printf(TEXT("F1 Listener  F2 Weaver  F3 Difficulty  |  F5/F6 Sensitivity %d%%  F7 Reset"),FMath::RoundToInt(P->Sensitivity*100)),Pale,28,Canvas->SizeY-35);
+    const float CX=Canvas->SizeX*.5f,CY=Canvas->SizeY*.5f;
+    DrawRect(Pale,CX-2,CY-2,4,4);
+    if(P->Down)DrawText(FString::Printf(TEXT("SIGNAL LOST  /  REVIVE %d%%"),FMath::RoundToInt(P->Revive*100)),Orange,CX-130,CY+40);
+    int I=P->Tuning>=0?P->Tuning:S->Nearby(P);
+    if(S->Relays.IsValidIndex(I)&&!P->Down){
+        auto& R=S->Relays[I];
+        DrawText(TEXT("HOLD E  /  A D TUNE CARRIER"),Pale,CX-145,CY+65);
+        const float X=CX-180,Y=CY+90;
+        DrawRect(FLinearColor(.01,.025,.03,.95),X,Y,360,30);
+        DrawRect(Orange,X+9*(R.Target-1),Y,27,30);
+        DrawRect(Pale,X+9*R.Dial,Y,3,30);
+        DrawRect(Pale,X,Y+36,360*R.Progress,5);
+    }
+    if(S->Result)DrawText(S->Result>0?TEXT("EXTRACTION SUCCESSFUL"):TEXT("SHIFT FAILED"),Orange,CX-150,CY-80,nullptr,2);
+    if(P->ShowMap){
+        const float Size=FMath::Min(Canvas->SizeY*.60f,Canvas->SizeX*.42f)/17;
+        const float X=Canvas->SizeX-17*Size-35,Y=60;
+        DrawRect(FLinearColor(0,0,0,.85),X-8,Y-8,17*Size+16,17*Size+16);
+        for(int Row=0;Row<17;++Row)for(int Col=0;Col<17;++Col)DrawRect(Deck::Open(FIntPoint(Col,Row))?FLinearColor(.08,.15,.17):FLinearColor(.27,.3,.31),X+Col*Size,Y+Row*Size,Size-1,Size-1);
+        auto Dot=[&](FVector W,FLinearColor C){DrawRect(C,X+(W.X/Deck::Cell+.35)*Size,Y+(W.Y/Deck::Cell+.35)*Size,Size*.3,Size*.3);};
+        Dot(Deck::Start(),Orange);for(auto& R:S->Relays)Dot(R.Position,R.Done?FLinearColor::Green:Orange);
+        for(auto* Q:Crew(GetWorld())){Dot(Q->GetActorLocation(),Q==P?FLinearColor::White:Pale);if(Q->PingUntil>S->Time)Dot(Q->PingLocation,FLinearColor::Yellow);}
+    }
+}

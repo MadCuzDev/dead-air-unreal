@@ -27,6 +27,8 @@ Legacy revision: 80e1a8a9c5bfd09eb504b596903838e2dcb300a3. The handover reports 
 
 All 27 original binary model files are pinned by Git blob ID in Scripts/ModelManifest.json. PrepareModels.ps1 copies them byte-for-byte, including bootl and bootr (previously unused). The original Godot generator emits 10 additional mesh files into LegacyRaw/models. Unreal's runtime uses those meshes with no substitute primitives for the monsters. The same Godot world.build_deck generates the station's prop, primitive and light transforms using its original random seed; Unreal reads that layout and uses the source quad for hull/deck geometry. World-space labels are exported as metadata but still need rendering. Geometry is source-derived; material appearance, rendering, world dressing and animation remain subject to comparison.
 
+Generated materials are rebuilt on every import. UE 5.8 resolves material expression inputs by name and answers with an empty name for most node classes, so only the first pin is reachable that way; ImportLegacy.py wires through one helper that raises when the engine refuses a connection, and multiplies two node outputs through a two-input Custom node because Multiply's second pin is unreachable.
+
 ## Acceptance checklist
 
 1. Build current main with UE 5.8.4 and run Setup.ps1 again; fix any UHT, compiler and Python import issues first. Close any older editor/game process and test `Play.cmd /menu /wait` in a fresh process. Check the four `DeadAir:` startup log lines for screen 1 and three relays. Test Solo Shift, Return to Title, Host Lobby and Start Shift in sequence. Explicit direct launch `Play.cmd Weaver 2 /wait` should report screen 0 and difficulty 2.

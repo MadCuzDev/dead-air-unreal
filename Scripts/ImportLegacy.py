@@ -34,36 +34,66 @@ def import_asset(filename, dest, name):
         raise RuntimeError("Import failed: " + filename)
     return LIB.load_asset(imported[0])
 
+def wire(src, dst=None, prop=None, src_out="", dst_in=""):
+    # UE 5.8 resolves an expression input through UMaterialExpression::GetInputName, which
+    # answers with an empty name for most node classes, so only the first pin is reachable
+    # by name and "Input"/"A"/"Base" simply return False. A rejected connection leaves the
+    # material property on its default, which is how M_LegacyPatina logged a Power node
+    # with no Base input and every source mesh drew the grey fallback material.
+    ok = MEL.connect_material_property(src, src_out, prop) if prop else MEL.connect_material_expressions(src, src_out, dst, dst_in)
+    if not ok:
+        raise RuntimeError("Cannot wire %s into %s" % (src.get_class().get_name(), dst.get_class().get_name() if dst else str(prop)))
+
+def multiply(mat, a, b, x, y):
+    # Multiplying two node outputs needs both pins of a Multiply, unreachable by name in
+    # 5.8; a Custom node names its own inputs, so it takes the job. Scalar operands still
+    # use Multiply with const_b, which is a plain property.
+    node = MEL.create_material_expression(mat, unreal.MaterialExpressionCustom, x, y)
+    left, right = unreal.CustomInput(), unreal.CustomInput()
+    left.set_editor_property("input_name", "A")
+    right.set_editor_property("input_name", "B")
+    node.set_editor_property("inputs", [left, right])
+    node.set_editor_property("code", "return A * B;")
+    node.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
+    wire(a, node, dst_in="A")
+    wire(b, node, dst_in="B")
+    return node
+
+def fresh(path):
+    # Everything under Materials is generated here, so rebuild it rather than keep the
+    # shape an older engine build left behind.
+    if LIB.does_asset_exist(path):
+        LIB.delete_asset(path)
+
 def scalar(mat, value, prop, x, y):
     node = MEL.create_material_expression(mat, unreal.MaterialExpressionConstant, x, y)
     node.set_editor_property("r", value)
-    MEL.connect_material_property(node, "", prop)
+    wire(node, prop=prop)
 
 def material(name, color, roughness, metal=0., texture=None, normal=None, emission=0.):
     path = DEST + "/Materials/" + name
-    if LIB.does_asset_exist(path):
-        return LIB.load_asset(path)
+    fresh(path)
     mat = TOOLS.create_asset(name, DEST + "/Materials", unreal.Material, unreal.MaterialFactoryNew())
     c = MEL.create_material_expression(mat, unreal.MaterialExpressionConstant3Vector, -400, 0)
     c.set_editor_property("constant", unreal.LinearColor(*color, 1.0))
     if texture:
         t = MEL.create_material_expression(mat, unreal.MaterialExpressionTextureSample, -400, -180)
         t.set_editor_property("texture", texture)
-        MEL.connect_material_property(t, "RGB", unreal.MaterialProperty.MP_BASE_COLOR)
+        wire(t, prop=unreal.MaterialProperty.MP_BASE_COLOR)
     else:
-        MEL.connect_material_property(c, "", unreal.MaterialProperty.MP_BASE_COLOR)
+        wire(c, prop=unreal.MaterialProperty.MP_BASE_COLOR)
     if normal:
         n = MEL.create_material_expression(mat, unreal.MaterialExpressionTextureSample, -400, 180)
         n.set_editor_property("texture", normal)
         n.set_editor_property("sampler_type", unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL)
-        MEL.connect_material_property(n, "RGB", unreal.MaterialProperty.MP_NORMAL)
+        wire(n, prop=unreal.MaterialProperty.MP_NORMAL)
     scalar(mat, roughness, unreal.MaterialProperty.MP_ROUGHNESS, -200, 300)
     scalar(mat, metal, unreal.MaterialProperty.MP_METALLIC, -200, 400)
     if emission:
         mult = MEL.create_material_expression(mat, unreal.MaterialExpressionMultiply, -100, -100)
-        MEL.connect_material_expressions(c, "", mult, "A")
+        wire(c, mult)
         mult.set_editor_property("const_b", emission)
-        MEL.connect_material_property(mult, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+        wire(mult, prop=unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     MEL.recompile_material(mat)
     LIB.save_loaded_asset(mat)
     return mat
@@ -71,8 +101,7 @@ def material(name, color, roughness, metal=0., texture=None, normal=None, emissi
 def patina_material():
     name = "M_Patina"
     path = DEST+"/Materials/"+name
-    if LIB.does_asset_exist(path):
-        return LIB.load_asset(path)
+    fresh(path)
     mat = TOOLS.create_asset(name, DEST+"/Materials", unreal.Material, unreal.MaterialFactoryNew())
     colors = MEL.create_material_expression(mat, unreal.MaterialExpressionVertexColor,-500,0)
     uv = MEL.create_material_expression(mat, unreal.MaterialExpressionTextureCoordinate,-500,260)
@@ -82,24 +111,22 @@ def patina_material():
     metal = MEL.create_material_expression(mat, unreal.MaterialExpressionComponentMask,-300,380)
     metal.set_editor_property("r",False)
     metal.set_editor_property("g",True)
-    MEL.connect_material_expressions(uv,"",rough,"Input")
-    MEL.connect_material_expressions(uv,"",metal,"Input")
+    wire(uv,rough)
+    wire(uv,metal)
     sat = MEL.create_material_expression(mat,unreal.MaterialExpressionSaturate,-100,240)
-    MEL.connect_material_expressions(rough,"",sat,"Input")
-    MEL.connect_material_property(sat,"",unreal.MaterialProperty.MP_ROUGHNESS)
-    MEL.connect_material_property(metal,"",unreal.MaterialProperty.MP_METALLIC)
-    MEL.connect_material_property(colors,"RGB",unreal.MaterialProperty.MP_BASE_COLOR)
+    wire(rough,sat)
+    wire(sat,prop=unreal.MaterialProperty.MP_ROUGHNESS)
+    wire(metal,prop=unreal.MaterialProperty.MP_METALLIC)
+    wire(colors,prop=unreal.MaterialProperty.MP_BASE_COLOR)
     # Negative legacy roughness values encode emission intensity.
     neg = MEL.create_material_expression(mat,unreal.MaterialExpressionMultiply,-100,500)
-    MEL.connect_material_expressions(rough,"",neg,"A")
+    wire(rough,neg)
     neg.set_editor_property("const_b",-1.)
     nonnegative = MEL.create_material_expression(mat,unreal.MaterialExpressionMax,80,500)
-    MEL.connect_material_expressions(neg,"",nonnegative,"A")
+    wire(neg,nonnegative)
     nonnegative.set_editor_property("const_b",0.)
-    glow = MEL.create_material_expression(mat,unreal.MaterialExpressionMultiply,260,500)
-    MEL.connect_material_expressions(colors,"RGB",glow,"A")
-    MEL.connect_material_expressions(nonnegative,"",glow,"B")
-    MEL.connect_material_property(glow,"",unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    glow = multiply(mat,colors,nonnegative,260,500)
+    wire(glow,prop=unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     MEL.recompile_material(mat)
     LIB.save_loaded_asset(mat)
     return mat
@@ -168,39 +195,37 @@ def original_patina():
     # Legacy UV encodes roughness/emission and metalness, not texture coords.
     name="M_LegacyPatina"
     path=DEST+"/Materials/"+name
-    if LIB.does_asset_exist(path): return LIB.load_asset(path)
+    fresh(path)
     mat=TOOLS.create_asset(name,DEST+"/Materials",unreal.Material,unreal.MaterialFactoryNew())
     vc=MEL.create_material_expression(mat,unreal.MaterialExpressionVertexColor,-600,0)
     power=MEL.create_material_expression(mat,unreal.MaterialExpressionPower,-350,0)
     power.set_editor_property("const_exponent",2.2)
-    MEL.connect_material_expressions(vc,"RGB",power,"Base")
-    MEL.connect_material_property(power,"",unreal.MaterialProperty.MP_BASE_COLOR)
+    wire(vc,power)
+    wire(power,prop=unreal.MaterialProperty.MP_BASE_COLOR)
     uv=MEL.create_material_expression(mat,unreal.MaterialExpressionTextureCoordinate,-600,220)
     for key,prop in (("r",unreal.MaterialProperty.MP_ROUGHNESS),("g",unreal.MaterialProperty.MP_METALLIC)):
         mask=MEL.create_material_expression(mat,unreal.MaterialExpressionComponentMask,-350,220 if key=="r" else 350)
         mask.set_editor_property("r",key=="r");mask.set_editor_property("g",key=="g")
-        MEL.connect_material_expressions(uv,"",mask,"Input")
+        wire(uv,mask)
         sat=MEL.create_material_expression(mat,unreal.MaterialExpressionSaturate,-100,220 if key=="r" else 350)
-        MEL.connect_material_expressions(mask,"",sat,"Input")
-        MEL.connect_material_property(sat,"",prop)
+        wire(mask,sat)
+        wire(sat,prop=prop)
         if key=="r":
             neg=MEL.create_material_expression(mat,unreal.MaterialExpressionMultiply,-150,500)
             neg.set_editor_property("const_b",-1.)
-            MEL.connect_material_expressions(mask,"",neg,"A")
+            wire(mask,neg)
             mx=MEL.create_material_expression(mat,unreal.MaterialExpressionMax,50,500)
             mx.set_editor_property("const_b",0.)
-            MEL.connect_material_expressions(neg,"",mx,"A")
-            glow=MEL.create_material_expression(mat,unreal.MaterialExpressionMultiply,250,500)
-            MEL.connect_material_expressions(power,"",glow,"A")
-            MEL.connect_material_expressions(mx,"",glow,"B")
-            MEL.connect_material_property(glow,"",unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+            wire(neg,mx)
+            glow=multiply(mat,power,mx,250,500)
+            wire(glow,prop=unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     MEL.recompile_material(mat);LIB.save_loaded_asset(mat)
     return mat
 
 def original_solid_materials():
     for name,emission in (("M_LegacySolid",False),("M_LegacyEmission",True)):
         path=DEST+"/Materials/"+name
-        if LIB.does_asset_exist(path): continue
+        fresh(path)
         mat=TOOLS.create_asset(name,DEST+"/Materials",unreal.Material,unreal.MaterialFactoryNew())
         tint=MEL.create_material_expression(mat,unreal.MaterialExpressionVectorParameter,-400,0)
         tint.set_editor_property("parameter_name","Tint")
@@ -208,27 +233,25 @@ def original_solid_materials():
         if emission:
             energy=MEL.create_material_expression(mat,unreal.MaterialExpressionScalarParameter,-400,150)
             energy.set_editor_property("parameter_name","Energy");energy.set_editor_property("default_value",1.)
-            mult=MEL.create_material_expression(mat,unreal.MaterialExpressionMultiply,-150,50)
-            MEL.connect_material_expressions(tint,"RGB",mult,"A")
-            MEL.connect_material_expressions(energy,"",mult,"B")
-            MEL.connect_material_property(mult,"",unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+            mult=multiply(mat,tint,energy,-150,50)
+            wire(mult,prop=unreal.MaterialProperty.MP_EMISSIVE_COLOR)
         else:
-            MEL.connect_material_property(tint,"RGB",unreal.MaterialProperty.MP_BASE_COLOR)
+            wire(tint,prop=unreal.MaterialProperty.MP_BASE_COLOR)
         scalar(mat,.67,unreal.MaterialProperty.MP_ROUGHNESS,-150,300)
         MEL.recompile_material(mat);LIB.save_loaded_asset(mat)
 
 def original_weaver_materials():
     name="M_WeaverOriginalCoat"
     path=DEST+"/Materials/"+name
-    if not LIB.does_asset_exist(path):
-        mat=TOOLS.create_asset(name,DEST+"/Materials",unreal.Material,unreal.MaterialFactoryNew())
-        mat.set_editor_property("two_sided",True)
-        vc=MEL.create_material_expression(mat,unreal.MaterialExpressionVertexColor,-300,0)
-        MEL.connect_material_property(vc,"RGB",unreal.MaterialProperty.MP_BASE_COLOR)
-        scalar(mat,.94,unreal.MaterialProperty.MP_ROUGHNESS,-200,200)
-        scalar(mat,.09,unreal.MaterialProperty.MP_SPECULAR,-200,300)
-        scalar(mat,0.,unreal.MaterialProperty.MP_METALLIC,-200,400)
-        MEL.recompile_material(mat);LIB.save_loaded_asset(mat)
+    fresh(path)
+    mat=TOOLS.create_asset(name,DEST+"/Materials",unreal.Material,unreal.MaterialFactoryNew())
+    mat.set_editor_property("two_sided",True)
+    vc=MEL.create_material_expression(mat,unreal.MaterialExpressionVertexColor,-300,0)
+    wire(vc,prop=unreal.MaterialProperty.MP_BASE_COLOR)
+    scalar(mat,.94,unreal.MaterialProperty.MP_ROUGHNESS,-200,200)
+    scalar(mat,.09,unreal.MaterialProperty.MP_SPECULAR,-200,300)
+    scalar(mat,0.,unreal.MaterialProperty.MP_METALLIC,-200,400)
+    MEL.recompile_material(mat);LIB.save_loaded_asset(mat)
     eye=material("M_WeaverOriginalEye",(.002,.003,.004),.148,0.)
     if eye:
         scalar(eye,.76,unreal.MaterialProperty.MP_SPECULAR,-200,600)

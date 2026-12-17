@@ -31,19 +31,30 @@ if ($Missing.Count -eq 0 -and (Test-Path -LiteralPath $Stamp) -and (Get-Content 
     return
 }
 if (!$GodotExe) {
-    $Candidates = @(
-        (Join-Path $env:USERPROFILE 'Documents/Godot_v4.8-stable_win64_console.exe'),
-        (Join-Path $env:USERPROFILE 'Documents/Godot_v4.8-stable_win64.exe')
-    )
-    $GodotExe = $Candidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+    # A Godot download is usually unzipped into a folder that carries the executable's own
+    # name, so a bare Test-Path accepts the folder and Start-Process then fails with an
+    # opaque Win32 message. Search for files only, one level down as well as beside.
+    $Look = @((Join-Path $env:USERPROFILE 'Documents'), $env:USERPROFILE, (Join-Path $env:LOCALAPPDATA 'Programs'), 'C:\Program Files')
+    $Candidates = foreach ($Dir in $Look) {
+        if (!(Test-Path -LiteralPath $Dir)) { continue }
+        Get-ChildItem -LiteralPath $Dir -Filter 'Godot*console.exe' -File -Depth 1 -ErrorAction SilentlyContinue
+        Get-ChildItem -LiteralPath $Dir -Filter 'Godot*win64.exe' -File -Depth 1 -ErrorAction SilentlyContinue
+    }
+    # Prefer the main build over the console wrapper: Start-Process -Wait then waits on the
+    # process that actually runs the export and returns its exit code.
+    $Files = @($Candidates | Where-Object { $_ -and -not $_.PSIsContainer })
+    $Chosen = @($Files | Where-Object { $_.Name -notmatch 'console' } | Sort-Object FullName -Descending | Select-Object -First 1)
+    if (!$Chosen) { $Chosen = @($Files | Sort-Object FullName -Descending | Select-Object -First 1) }
+    $GodotExe = if ($Chosen) { $Chosen[0].FullName } else { $null }
 }
 if (!$GodotExe) {
     $Command = Get-Command godot4,godot -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($Command) { $GodotExe = $Command.Source }
 }
-if (!$GodotExe -or !(Test-Path -LiteralPath $GodotExe)) {
+if (!$GodotExe -or !(Test-Path -LiteralPath $GodotExe -PathType Leaf)) {
     throw 'Weaver export requires Godot 4.x once. Set DEADAIR_GODOT to the path of Godot.exe.'
 }
+Write-Host "Models:  exporting with $GodotExe"
 $Temp = Join-Path ([System.IO.Path]::GetTempPath()) ("DeadAirMeshExport-" + [Guid]::NewGuid().ToString("N"))
 $Out = Join-Path $Temp 'export'
 New-Item -ItemType Directory -Force $Out,(Join-Path $Temp 'art') | Out-Null

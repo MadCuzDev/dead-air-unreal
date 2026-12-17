@@ -16,6 +16,8 @@
 #include "Rendering/SlateRenderer.h"
 #include "Fonts/FontMeasure.h"
 #include "Fonts/SlateFontInfo.h"
+#include "Fonts/CompositeFont.h"
+#include "Engine/Font.h"
 #include "HAL/PlatformApplicationMisc.h"
 #include "Misc/Paths.h"
 #include "Misc/ConfigCacheIni.h"
@@ -31,6 +33,27 @@ FLinearColor Color(const TCHAR* Hex){return FLinearColor(FColor::FromHex(Hex));}
 const TCHAR* Levels[]={TEXT("EASY"),TEXT("MEDIUM"),TEXT("HARD"),TEXT("NIGHTMARE")};
 const TCHAR* FontFiles[]={TEXT("DMMono_400Regular.ttf"),TEXT("BarlowCondensed_700Bold.ttf"),TEXT("BebasNeue_400Regular.ttf")};
 enum Font { Mono,Bold,Title };
+// Canvas text is quietly dropped unless the font info carries a real UFont:
+// FCanvasSimpleTextItem keeps Cast<const UFont>(FontObject) and FCanvasTextItemBase::Draw
+// returns before drawing when that pointer is null. The deprecated file-path FSlateFontInfo
+// leaves FontObject empty, so the menu measured and laid out every string correctly and then
+// rendered none of them. The engine's own answer is a UFontAsset, but UTrueTypeFontFactory
+// opens a Slate window and asserts in a commandlet, which is how this project imports assets.
+// So wrap each legacy typeface in a runtime-cached UFont that points at the typeface file,
+// the same way the meshes and textures are read straight out of Content/LegacyRaw.
+UFont* LegacyFont(Font Face){
+    static TObjectPtr<UFont> Fonts[3]={nullptr,nullptr,nullptr};
+    TObjectPtr<UFont>& Cached=Fonts[Face];
+    if(Cached)return Cached;
+    const FString Path=FPaths::ConvertRelativePathToFull(FPaths::ProjectContentDir()/TEXT("LegacyRaw/fonts")/FontFiles[Face]);
+    if(!FPaths::FileExists(Path))return nullptr;
+    Cached=NewObject<UFont>(GetTransientPackage());
+    Cached->AddToRoot();
+    Cached->FontCacheType=EFontCacheType::Runtime;
+    Cached->RuntimeFontSource=ERuntimeFontSource::Asset;
+    Cached->GetMutableInternalCompositeFont()=FCompositeFont(FName(*FPaths::GetBaseFilename(Path)),Path,EFontHinting::Default,EFontLoadingPolicy::LazyLoad);
+    return Cached;
+}
 FString CleanName(FString Input){
     FString Result;for(TCHAR Ch:Input.ToUpper().Left(12))if((Ch>='A'&&Ch<='Z')||(Ch>='0'&&Ch<='9')||Ch=='_'||Ch=='-'||Ch==' ')Result.AppendChar(Ch);
     Result.TrimStartAndEndInline();return Result.IsEmpty()?TEXT("DIVER"):Result;
@@ -118,9 +141,9 @@ void ADeckHUD::DrawFrontEnd(ADeckCharacter* P,ADeckState* S){
     const auto Line=[&](float X,float Y,float X2,float Y2,FLinearColor C,float Width=1){DrawLine(OX+X*Scale,OY+Y*Scale,OX+X2*Scale,OY+Y2*Scale,C,Width*Scale);};
     const auto Txt=[&](float X,float Y,const FString& Text,float Px=16,FLinearColor C=White,Font Face=Mono,float Align=0){
         // Slate sizes use point units; the original Godot sizes are pixels.
-        const FString Path=FPaths::ConvertRelativePathToFull(FPaths::ProjectContentDir()/TEXT("LegacyRaw/fonts")/FontFiles[Face]);
-        FSlateFontInfo Info(Path,FMath::Max(1.f,Px*Scale*.75f),EFontHinting::Default,FFontOutlineSettings());
-        if(!FPaths::FileExists(Path)){DrawText(Text,C,OX+X*Scale,OY+(Y-Px)*Scale,nullptr,Px*Scale/16.f);return;}
+        UFont* Type=LegacyFont(Face);
+        if(!Type){DrawText(Text,C,OX+X*Scale,OY+(Y-Px)*Scale,nullptr,Px*Scale/16.f);return;}
+        FSlateFontInfo Info(Type,FMath::Max(1.f,Px*Scale*.75f));
         float Width=0,Baseline=Px*.88f*Scale;
         if(FSlateApplication::IsInitialized()){
             auto Measure=FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
